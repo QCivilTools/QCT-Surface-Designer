@@ -1,0 +1,200 @@
+"""Help pages shown on the left of the panel, one for each tab."""
+
+STYLE = """<style>
+h2{color:#1565C0;margin-bottom:2px} h3{color:#1565C0;margin-bottom:2px}
+li{margin-bottom:3px} td{padding:2px 6px 2px 0}
+</style>"""
+
+SURFACE = """
+<h2>Surface</h2>
+<p>Makes a TIN (a surface of triangles) from survey, design lines or a
+DEM.</p>
+
+<h3>How to use</h3>
+<ol>
+<li>Set the QGIS project to metres, for example NZTM2000 (EPSG:2193).</li>
+<li><b>New file</b>: name the design file. Your surfaces are saved in
+it.</li>
+<li><b>New</b>: name a surface, for example EG or Design.</li>
+<li>Under <b>Add data</b> choose the type and layer, then <b>Add from
+layer</b>. Repeat for each layer.</li>
+<li>Add an <b>Outer boundary</b> from a layer, or <b>Draw on map</b>.</li>
+<li><b>Build surface</b>.</li>
+<li><b>Generate contours</b> if you need them.</li>
+</ol>
+<p>After changing the data or a source layer, press <b>Build surface</b>
+again.</p>
+
+<h3>Data types</h3>
+<table>
+<tr><td><b>Points</b></td><td>Level from the 3D point or a number
+field.</td></tr>
+<tr><td><b>Breaklines / contours</b></td><td>3D lines, or 2D lines with a
+level field. Use for kerbs, banks, drains and pad edges.</td></tr>
+<tr><td><b>DEM raster</b></td><td><b>Exact</b> uses every pixel. For a
+large DEM set <b>Max level error</b>, for example 0.05 m.</td></tr>
+<tr><td><b>TIN layer</b></td><td>Uses an existing TIN as it is. See
+below.</td></tr>
+<tr><td><b>Outer boundary</b></td><td>Keeps the surface inside. Blue on
+the map when drawn.</td></tr>
+<tr><td><b>Hide boundary</b></td><td>Cuts a hole, for example a building.
+Red on the map when drawn.</td></tr>
+</table>
+
+<h3>Surface from a TIN</h3>
+<ol>
+<li><b>New</b> surface. A TIN must be its only data.</li>
+<li>Type <b>TIN layer</b>, choose the layer, <b>Add from layer</b>.</li>
+<li>Add boundaries if needed, then <b>Build surface</b>.</li>
+</ol>
+<p>It reads 3D triangle polygons (Road Design Suite, Surface Designer), QCT
+Surfaces shapefiles (Z1, Z2, Z3 fields) and QGIS mesh layers. The triangles
+are not changed. To make a raster from it, use the <b>Export</b> tab.</p>
+
+<h3>Drawing on the map</h3>
+<ul>
+<li>Left click: add a corner</li>
+<li>Right click: finish</li>
+<li>Backspace: undo the last corner</li>
+<li>Esc: cancel</li>
+</ul>
+<p>The drawn shape stays on the map until you remove it from <b>Surface
+data</b>. QGIS snapping works while drawing.</p>
+
+<h3>Settings</h3>
+<ul>
+<li><b>Max triangle length</b>: removes long triangles across gaps and
+around the edge.</li>
+<li><b>Level tolerance</b>: breaklines that meet within this height
+difference are joined.</li>
+</ul>
+
+<h3>Method</h3>
+<ol>
+<li>Points closer than 5 mm become one point. A point on a breakline is
+ignored and the breakline level is used.</li>
+<li>Breaklines are joined where they cross or touch.</li>
+<li>All points are joined by <b>Delaunay triangulation</b>, which avoids
+thin triangles where it can.</li>
+<li>Each breakline is put in as triangle edges, so no triangle crosses
+it. No extra points are added along it.</li>
+<li>Triangles over the maximum length are removed.</li>
+<li>Triangles are cut exactly on the boundaries. Boundary levels come from
+the surface.</li>
+</ol>
+<p>Each triangle is a flat plane. Contours are straight lines across the
+triangles and are not smoothed.</p>
+
+<h3>Method for a DEM</h3>
+<ul>
+<li><b>Exact</b>: every pixel centre is a TIN corner, so the surface equals
+the DEM at each pixel. Each square of four pixels is split along the
+diagonal with the smaller level difference. NoData stays open. Limit 2.5
+million pixels.</li>
+<li><b>Max level error</b>: starts with few pixels and keeps adding the
+worst ones until every pixel is within the error you set.</li>
+</ul>
+<p>After the build, the surface is checked against every DEM pixel and the
+differences are shown in the message box.</p>
+<p>The surface stops at the outer pixel centres, half a pixel inside the DEM
+edge. If you mix a DEM with points or breaklines, all the points are
+triangulated together, the limit is 1.5 million pixels and NoData gaps are
+filled over.</p>
+
+<h3>Level conflicts</h3>
+<p>If two breaklines meet at different levels, the one higher in the
+<b>Surface data</b> list is used. The other is left out between its two
+nearest vertices. Each place is marked with a red cross in the
+<i>conflicts</i> layer. Keep the top and bottom lines of a vertical face at
+least 10 mm apart.</p>
+"""
+
+EARTHWORKS = """
+<h2>Earthworks</h2>
+<p>Measures cut and fill between an existing and a design surface.</p>
+
+<h3>How to use</h3>
+<ol>
+<li><b>Existing</b>: choose the ground, either a surface or a DEM.</li>
+<li><b>Design</b>: choose the finished surface.</li>
+<li><b>Boundary</b>: choose one of these:
+<ul>
+<li><b>Whole overlap</b>: everywhere both surfaces exist</li>
+<li><b>From layer</b>: a polygon layer. Tick <b>Selected features only</b>
+to use just the polygons selected in QGIS.</li>
+<li><b>Draw on map</b>: press <b>Draw</b>, left click each corner, right
+click to finish</li>
+</ul></li>
+<li>Set the <b>Cell size</b>.</li>
+<li><b>Calculate earthworks</b>, then <b>Save CSV</b> if needed.</li>
+</ol>
+<p>The drawn boundary is orange. It stays on the map and is saved with the
+QGIS project. <b>Clear</b> removes it.</p>
+
+<h3>Depth map</h3>
+<p><span style="color:#b2182b"><b>Red is cut</b></span>,
+<span style="color:#2166ac"><b>blue is fill</b></span>. In the raster, fill
+is positive and cut is negative.</p>
+
+<h3>Method</h3>
+<p><b>Grid method.</b> The area is divided into square cells.</p>
+<ol>
+<li>Both levels are read at the centre of each cell. A TIN level comes from
+the triangle plane. A DEM level comes from triangles between the pixel
+centres, the same way an exact surface is made.</li>
+<li>Depth = design level - existing level.</li>
+<li>Volume = sum of depth x cell area. Cut and fill are added up
+separately.</li>
+<li>Cells on the boundary count only for the part inside it (256 test
+points in each cell).</li>
+</ol>
+<p>Net = cut - fill. A positive net is surplus material.</p>
+<p>Volumes are <b>solid</b>. Topsoil strip, bulking and compaction are not
+included.</p>
+
+<h3>Cell size</h3>
+<p>0.5 m suits most sites. Use 0.1 to 0.25 m for small or detailed work. To
+check, halve the cell size and calculate again. If the volume hardly
+changes, the size is small enough.</p>
+
+<h3>Checking a surface against its DEM</h3>
+<p>Choose the DEM as Existing and the surface as Design. An exact surface
+gives zero cut and fill at any cell size, apart from the outer half pixel and
+NoData edges.</p>
+<p>If you use the QGIS raster calculator instead, export the GeoTIFF at the
+DEM pixel size first.</p>
+
+<h3>Area with no data</h3>
+<p>The part of the boundary where one of the surfaces is missing. It is not
+counted in the volumes.</p>
+"""
+
+EXPORT = """
+<h2>Export</h2>
+<p>Saves the active surface, chosen at the top of the panel.</p>
+
+<h3>How to use</h3>
+<ul>
+<li><b>GeoTIFF</b>: set the cell size, then <b>Export GeoTIFF</b>. The
+raster is added to the map.</li>
+<li><b>CSV</b>: saves every TIN corner as point, easting, northing, level
+and code. The code is the surface name.</li>
+</ul>
+
+<h3>Method</h3>
+<p>Each GeoTIFF cell takes the TIN level at the cell centre, read from the
+triangle plane. Cells outside the surface are NoData (-9999). The grid
+lines up with the DEM if the surface was made from one, otherwise with whole
+multiples of the cell size.</p>
+
+<h3>Contours and TIN</h3>
+<p>These are already layers in the design file. Right click a layer in QGIS
+and choose Export to save it in another format.</p>
+"""
+
+PAGES = (SURFACE, EARTHWORKS, EXPORT)
+
+
+def page(index, version):
+    return "{}{}<hr><p>QCT Surface Designer {}</p>".format(
+        STYLE, PAGES[index], version)

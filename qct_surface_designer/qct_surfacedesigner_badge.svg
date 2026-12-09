@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<rect width="256" height="256" rx="46" fill="#1565C0"/>
+<text x="128" y="72" font-family="Arial,DejaVu Sans,sans-serif" font-size="50" font-weight="bold" fill="#BBDEFB" text-anchor="middle">QCT</text>
+<text x="128" y="182" font-family="Arial,DejaVu Sans,sans-serif" font-size="100" font-weight="bold" fill="#FFFFFF" text-anchor="middle">TIN</text>
+</svg>

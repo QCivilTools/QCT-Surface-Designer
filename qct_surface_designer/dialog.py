@@ -1,0 +1,512 @@
+"""Main dock panel. Holds the open design file and runs the tabs."""
+import configparser
+import os
+import sqlite3
+import traceback
+
+from qgis.core import (Qgis, QgsColorRampShader,
+                       QgsCoordinateReferenceSystem,
+                       QgsCoordinateTransform, QgsFillSymbol,
+                       QgsGeometry, QgsLineSymbol,
+                       QgsMarkerSymbol, QgsMessageLog, QgsProject,
+                       QgsRasterLayer, QgsRasterShader,
+                       QgsRendererCategory, QgsCategorizedSymbolRenderer,
+                       QgsSingleBandPseudoColorRenderer,
+                       QgsSingleSymbolRenderer, QgsVectorLayer)
+from qgis.PyQt.QtCore import QSettings, Qt, QTimer
+from qgis.PyQt.QtGui import QColor
+from qgis.PyQt.QtWidgets import (QApplication, QDockWidget,
+                                 QFileDialog, QGroupBox, QHBoxLayout,
+                                 QInputDialog, QLabel, QMessageBox,
+                                 QPlainTextEdit, QProgressBar, QScrollArea,
+                                 QSplitter, QTabWidget, QTextBrowser,
+                                 QVBoxLayout, QWidget)
+
+from . import core, help_text
+from .maptool import PolygonTool, outline
+from .tabs.earthworks_tab import EarthworksTab
+from .tabs.export_tab import ExportTab
+from .tabs.surface_tab import SurfaceTab
+from .tabs.widgets import button, combo, fill
+
+TITLE = "QCT Surface Designer"
+SCOPE = "QCTSurfaceDesigner"
+
+
+def plugin_version():
+    meta = configparser.ConfigParser(interpolation=None)
+    meta.read(os.path.join(os.path.dirname(__file__), "metadata.txt"),
+              encoding="utf-8")
+    return meta.get("general", "version")
+
+
+class SurfaceDesignerDock(QDockWidget):
+    def __init__(self, iface):
+        super().__init__(TITLE, iface.mainWindow())
+        self.setObjectName("QCTSurfaceDesignerDock")
+        self.iface = iface
+        self.path = ""              # open design file
+        self.surface = ""           # active surface name
+        self.definition = None
+        self.busy = False
+        self.tool = None
+        self.bands = []             # outlines kept on the map
+        self.ready = False
+        self._build_ui()
+        self.ready = True
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.refresh)
+        project = QgsProject.instance()
+        project.layersAdded.connect(self._layers_changed)
+        project.layersRemoved.connect(self._layers_changed)
+        project.readProject.connect(self._project_changed)
+        project.cleared.connect(self._project_changed)
+        iface.mapCanvas().destinationCrsChanged.connect(self.show_outlines)
+        self._project_changed()
+
+    def _build_ui(self):
+        body = QWidget()
+        root = QVBoxLayout(body)
+        box = QGroupBox("Active surface")
+        lay = QVBoxLayout(box)
+        row = QHBoxLayout()
+        self.file_label = QLabel()
+        row.addWidget(self.file_label, 1)
+        row.addWidget(button("New file", self.new_file, tip="New design file"))
+        row.addWidget(button("Open", self.open_file,
+                             tip="Open a design file"))
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        self.surfaces = combo()
+        self.surfaces.currentIndexChanged.connect(
+            lambda _: self.set_surface(self.surfaces.currentData() or ""))
+        row.addWidget(self.surfaces, 1)
+        self.new_btn = button("New", self.new_surface, tip="New surface")
+        self.del_btn = button("Delete", self.delete_surface,
+                              tip="Delete the active surface")
+        row.addWidget(self.new_btn)
+        row.addWidget(self.del_btn)
+        lay.addLayout(row)
+        root.addWidget(box)
+        self.tabs = QTabWidget()
+        self.surface_tab = SurfaceTab(self)
+        self.earthworks_tab = EarthworksTab(self)
+        self.export_tab = ExportTab(self)
+        for tab, name in ((self.surface_tab, "Surface"),
+                          (self.earthworks_tab, "Earthworks"),
+                          (self.export_tab, "Export")):
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setWidget(tab)
+            self.tabs.addTab(scroll, name)
+        root.addWidget(self.tabs, 1)
+        self.progress = QProgressBar()
+        self.progress.setValue(0)
+        root.addWidget(self.progress)
+        self.log_box = QPlainTextEdit()
+        self.log_box.setReadOnly(True)
+        self.log_box.setMaximumBlockCount(500)
+        self.log_box.setFixedHeight(96)
+        root.addWidget(self.log_box)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Version " + plugin_version()), 1)
+        self.help_btn = button("Hide help", self.toggle_help)
+        row.addWidget(self.help_btn)
+        root.addLayout(row)
+        self.body = body
+        body.setMinimumWidth(320)
+        self.help = QTextBrowser()
+        self.help.setOpenExternalLinks(True)
+        self.help.setMinimumWidth(200)
+        self.help.setVisible(
+            QSettings().value(SCOPE + "/help", "yes") != "no")
+        self.split = QSplitter(Qt.Orientation.Horizontal)
+        self.split.addWidget(self.help)
+        self.split.addWidget(body)
+        self.split.setStretchFactor(0, 1)
+        self.split.setStretchFactor(1, 0)
+        self.split.setChildrenCollapsible(False)
+        self.setWidget(self.split)
+        self.tabs.currentChanged.connect(self._help_page)
+        self._help_page()
+
+    def shutdown(self):
+        """Disconnect from QGIS before the plugin is unloaded."""
+        project = QgsProject.instance()
+        project.layersAdded.disconnect(self._layers_changed)
+        project.layersRemoved.disconnect(self._layers_changed)
+        project.readProject.disconnect(self._project_changed)
+        project.cleared.disconnect(self._project_changed)
+        self.timer.stop()
+        if self.tool is not None:
+            self.tool.remove()
+            self.tool = None
+        canvas = self.iface.mapCanvas()
+        canvas.destinationCrsChanged.disconnect(self.show_outlines)
+        for band in self.bands:
+            canvas.scene().removeItem(band)
+        self.bands = []
+        self.ready = False
+
+    # ------------------------------------------------- messages and jobs
+    def log(self, text):
+        self.log_box.appendPlainText(text)
+
+    def warn(self, text):
+        self.log(text)
+        self.iface.messageBar().pushMessage(
+            TITLE, text, Qgis.MessageLevel.Warning, 8)
+
+    def _tick(self, value, text):
+        self.progress.setValue(int(value))
+        self.progress.setFormat(text + " %p%")
+        QApplication.processEvents()
+
+    def run(self, title, job):
+        """Run job(progress) with the panel locked and errors shown."""
+        if self.busy:
+            return
+        self.busy = True
+        self.body.setEnabled(False)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            self._tick(0, title)
+            job(self._tick)
+        except (core.TinError, OSError, sqlite3.Error) as e:
+            self.warn("{}: {}".format(title, e))
+        except MemoryError:
+            self.warn(title + ": not enough memory. Use a smaller area, "
+                      "fewer points or larger cells.")
+        except Exception as e:  # noqa: BLE001 - keep QGIS usable, log it
+            QgsMessageLog.logMessage(traceback.format_exc(), TITLE,
+                                     Qgis.MessageLevel.Critical)
+            self.warn("{} failed: {}. Details are in the QGIS Log "
+                      "Messages panel.".format(title, e))
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.body.setEnabled(True)
+            self.busy = False
+            self.progress.setValue(0)
+            self.progress.setFormat("%p%")
+            self.refresh()
+
+    # --------------------------------------------- project / design file
+    def _layers_changed(self, *_):
+        self.timer.start(200)
+
+    def _project_changed(self, *_):
+        path, _ok = QgsProject.instance().readEntry(SCOPE, "design_file", "")
+        if path:
+            path = QgsProject.instance().readPath(path)
+            if not core.is_design_file(path):
+                self.log("Design file not found: " + path)
+                path = ""
+        self._use_file(path)
+
+    def _use_file(self, path):
+        self.path = path
+        self.surface, self.definition = "", None
+        self.earthworks_tab.reset()
+        self.file_label.setText(os.path.basename(path) or "No design file")
+        self.file_label.setToolTip(path)
+        names = self.surface_names()
+        fill(self.surfaces, [(n, n) for n in names])
+        self.set_surface(self.surfaces.currentData() or "")
+
+    def _remember(self, path):
+        project = QgsProject.instance()
+        project.writeEntry(SCOPE, "design_file", project.writePath(path))
+        self._use_file(path)
+
+    def new_file(self):
+        path = self.ask_save("New design file", "design.gpkg",
+                             "GeoPackage (*.gpkg)", confirm=False)
+        if not path:
+            return
+
+        def job(_):
+            core.create_design_file(path)
+            self._remember(path)
+            self.log("Design file: " + path)
+        self.run("New design file", job)
+
+    def open_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open design file", self._folder(), "GeoPackage (*.gpkg)")
+        if not path:
+            return
+        if core.is_design_file(path):
+            self._remember(path)
+        else:
+            self.warn("That GeoPackage has no QCT surfaces. Use New file "
+                      "to add surfaces to it.")
+
+    def surface_names(self):
+        return core.surface_names(self.path) if self.path else []
+
+    def set_surface(self, name):
+        self.surface = name
+        self.definition = (core.load_definition(self.path, name)
+                           if name else None)
+        self.refresh()
+
+    def save_definition(self):
+        core.save_definition(self.path, self.surface, self.definition)
+
+    def new_surface(self):
+        crs = QgsProject.instance().crs()
+        if not crs.isValid() or crs.isGeographic():
+            self.warn("Set the project to a metre coordinate system such "
+                      "as NZTM2000 (EPSG:2193) first.")
+            return
+        name, ok = QInputDialog.getText(self, "New surface", "Surface name")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if not all(c.isalnum() or c in " _-." for c in name):
+            self.warn("Use letters, numbers, spaces, _ - and . only.")
+            return
+        if name.lower() in [n.lower() for n in self.surface_names()]:
+            self.warn("There is already a surface called " + name)
+            return
+        self.add_surface(name, crs)
+
+    def add_surface(self, name, crs):
+        core.save_definition(self.path, name, core.new_definition(crs))
+        fill(self.surfaces, [(n, n) for n in self.surface_names()])
+        self.surfaces.setCurrentIndex(self.surfaces.findData(name))
+        self.set_surface(name)
+
+    def delete_surface(self):
+        yes = QMessageBox.StandardButton.Yes
+        if QMessageBox.question(
+                self, "Delete surface",
+                "Delete surface '{}'? Its TIN and contour layers stay in "
+                "the design file.".format(self.surface),
+                yes | QMessageBox.StandardButton.No) != yes:
+            return
+        core.delete_surface(self.path, self.surface)
+        fill(self.surfaces, [(n, n) for n in self.surface_names()])
+        self.set_surface(self.surfaces.currentData() or "")
+
+    def refresh(self):
+        if self.busy:
+            return
+        self.new_btn.setEnabled(bool(self.path))
+        self.del_btn.setEnabled(bool(self.surface))
+        for tab in (self.surface_tab, self.earthworks_tab, self.export_tab):
+            tab.refresh()
+        self.show_outlines()
+
+    # ---------------------------------------------------- helpers for tabs
+    def project_layer(self, layer_id):
+        return QgsProject.instance().mapLayer(layer_id) if layer_id else None
+
+    def canvas_crs(self):
+        return self.iface.mapCanvas().mapSettings().destinationCrs()
+
+    def to_crs(self, geom, source, target):
+        geom = QgsGeometry(geom)
+        if source != target:
+            geom.transform(QgsCoordinateTransform(
+                source, target, QgsProject.instance()))
+        return geom
+
+    def draw_polygon(self, crs, done, kind):
+        """Let the user draw a polygon; done(geometry in crs) follows."""
+        canvas = self.iface.mapCanvas()
+        if self.tool is not None:
+            self.tool.remove()
+        before = canvas.mapTool()
+        self.tool = tool = PolygonTool(canvas, kind)
+        source = self.canvas_crs()
+
+        tool.drawn.connect(
+            lambda geom: done(self.to_crs(geom, source, crs)))
+        tool.failed.connect(self.warn)
+        canvas.setMapTool(tool)
+        if before is not None:
+            tool.stopped.connect(lambda: QTimer.singleShot(
+                0, lambda: self._restore(before)))
+        self.log("Left click: corner. Right click: finish. Backspace: "
+                 "undo. Esc: cancel.")
+
+    def _restore(self, tool):
+        canvas = self.iface.mapCanvas()
+        if canvas.mapTool() is None:
+            try:
+                canvas.setMapTool(tool)
+            except RuntimeError:    # that tool has since been deleted
+                self.iface.actionPan().trigger()
+
+    def _folder(self):
+        if self.path:
+            return os.path.dirname(self.path)
+        return QgsProject.instance().homePath() or QSettings().value(
+            SCOPE + "/folder", "")
+
+    def ask_save(self, title, name, kind, confirm=True):
+        args = [self, title, os.path.join(self._folder(), name), kind]
+        if confirm:
+            path, _ = QFileDialog.getSaveFileName(*args)
+        else:
+            path, _ = QFileDialog.getSaveFileName(
+                *args, "", QFileDialog.Option.DontConfirmOverwrite)
+        if path:
+            ext = kind.split("*")[1].rstrip(")")
+            if not path.lower().endswith(ext):
+                path += ext
+            QSettings().setValue(SCOPE + "/folder", os.path.dirname(path))
+        return path
+
+    def in_project(self, path):
+        return any(core.same_source(v, path)
+                   for v in QgsProject.instance().mapLayers().values())
+
+    def _add(self, layer, style=None):
+        """Add to the plugin's group, rasters below vector layers."""
+        project = QgsProject.instance()
+        tree = project.layerTreeRoot()
+        group = tree.findGroup(TITLE) or tree.insertGroup(0, TITLE)
+        project.addMapLayer(layer, False)
+        group.insertLayer(0 if isinstance(layer, QgsVectorLayer) else -1,
+                          layer)
+        if style:
+            style(layer)
+            layer.triggerRepaint()
+
+    def show_layer(self, name, what):
+        """Add a design file layer to the map if it is not there yet."""
+        table = "{} {}".format(name, what)
+        uri = core.layer_uri(self.path, table)
+        if not self.in_project(uri):
+            self._add(QgsVectorLayer(uri, table, "ogr"), STYLES[what])
+
+    def add_raster(self, path):
+        layer = QgsRasterLayer(
+            path, os.path.splitext(os.path.basename(path))[0])
+        self._add(layer)
+
+    def show_depth(self, path, res):
+        layer = QgsRasterLayer(path, "Cut/fill {} to {}".format(
+            res["base"], res["design"]))
+        layer.setCustomProperty("qct_cutfill", True)
+        top = max(res["max_cut"], res["max_fill"], 0.01)
+
+        def style(lyr):
+            ramp = QgsColorRampShader(-top, top)
+            ramp.setColorRampType(QgsColorRampShader.Type.Interpolated)
+            item = QgsColorRampShader.ColorRampItem
+            ramp.setColorRampItemList([
+                item(v * top, QColor(c), "{} {:.2f} m".format(
+                    "Cut" if v < 0 else "Fill", abs(v * top))
+                    if v else "No change")
+                for v, c in ((-1, "#b2182b"), (-0.5, "#ef8a62"),
+                             (0, "#f7f7f7"), (0.5, "#67a9cf"),
+                             (1, "#2166ac"))])
+            shader = QgsRasterShader()
+            shader.setRasterShaderFunction(ramp)
+            rend = QgsSingleBandPseudoColorRenderer(
+                lyr.dataProvider(), 1, shader)
+            rend.setClassificationMin(-top)
+            rend.setClassificationMax(top)
+            lyr.setRenderer(rend)
+        self._add(layer, style)
+
+    # ------------------------------------------------ drawn outlines
+    def saved_area(self):
+        """The earthworks boundary kept in the project, or None."""
+        project = QgsProject.instance()
+        wkt = project.readEntry(SCOPE, "area_wkt", "")[0]
+        crs = QgsCoordinateReferenceSystem(
+            project.readEntry(SCOPE, "area_crs", "")[0])
+        geom = QgsGeometry.fromWkt(wkt) if wkt else QgsGeometry()
+        return (geom, crs) if crs.isValid() and not geom.isNull() else None
+
+    def save_area(self, drawn):
+        project = QgsProject.instance()
+        if drawn is None:
+            project.removeEntry(SCOPE, "area_wkt")
+            project.removeEntry(SCOPE, "area_crs")
+            return
+        project.writeEntry(SCOPE, "area_wkt", drawn[0].asWkt(4))
+        project.writeEntry(SCOPE, "area_crs",
+                           core.crs_text(drawn[1]))
+
+    def show_outlines(self):
+        """Draw the kept boundaries: active surface and earthworks."""
+        if not self.ready:
+            return
+        canvas = self.iface.mapCanvas()
+        for band in self.bands:
+            canvas.scene().removeItem(band)
+        self.bands = []
+        if self.isHidden():
+            return
+        if self.definition is not None:
+            crs = core.surface_crs(self.definition)
+            self.bands += [
+                outline(canvas, QgsGeometry.fromWkt(s["wkt"]), crs,
+                        s["kind"])
+                for s in self.definition["sources"] if "wkt" in s]
+        ew = self.earthworks_tab
+        if ew.drawn is not None and ew.mode.currentData() == "draw":
+            self.bands.append(outline(canvas, *ew.drawn, "area"))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.show_outlines()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.show_outlines()
+
+    # ---------------------------------------------------------- help
+    def _help_page(self, *_):
+        self.help.setHtml(help_text.page(self.tabs.currentIndex(),
+                                         plugin_version()))
+
+    def toggle_help(self):
+        show = self.help.isHidden()
+        QSettings().setValue(SCOPE + "/help", "yes" if show else "no")
+        self.help.setVisible(show)
+        self.fit_width()
+
+    def fit_width(self):
+        """Make the panel wide enough for what it shows."""
+        wide = not self.help.isHidden()
+        self.help_btn.setText("Hide help" if wide else "Show help")
+        width = 680 if wide else 350
+        if self.isFloating():
+            self.resize(width, self.height())
+        else:
+            self.iface.mainWindow().resizeDocks(
+                [self], [width], Qt.Orientation.Horizontal)
+        if wide:
+            self.split.setSizes([width - 350, 350])
+
+
+def _style_tin(layer):
+    layer.setRenderer(QgsSingleSymbolRenderer(QgsFillSymbol.createSimple({
+        "style": "no", "outline_color": "120,144,156",
+        "outline_width": "0.1"})))
+
+
+def _style_contours(layer):
+    layer.setRenderer(QgsCategorizedSymbolRenderer("type", [
+        QgsRendererCategory(v, QgsLineSymbol.createSimple(
+            {"color": "121,85,72", "width": w}), v)
+        for v, w in (("Major", "0.4"), ("Minor", "0.15"))]))
+
+
+def _style_conflicts(layer):
+    layer.setRenderer(QgsSingleSymbolRenderer(QgsMarkerSymbol.createSimple({
+        "name": "cross2", "color": "red", "outline_color": "red",
+        "size": "3"})))
+
+
+STYLES = {"TIN": _style_tin, "contours": _style_contours,
+          "conflicts": _style_conflicts}
