@@ -7,13 +7,14 @@ import traceback
 
 from qgis.core import (Qgis, QgsColorRampShader,
                        QgsCoordinateReferenceSystem,
-                       QgsCoordinateTransform, QgsFillSymbol,
-                       QgsGeometry, QgsLineSymbol,
-                       QgsMarkerSymbol, QgsMessageLog, QgsProject,
+                       QgsCoordinateTransform, QgsGeometry, QgsLineSymbol,
+                       QgsMarkerSymbol, QgsMeshDatasetIndex, QgsMeshLayer,
+                       QgsMessageLog,
+                       QgsProject,
                        QgsRasterLayer, QgsRasterShader,
                        QgsRendererCategory, QgsCategorizedSymbolRenderer,
                        QgsSingleBandPseudoColorRenderer,
-                       QgsSingleSymbolRenderer, QgsVectorLayer)
+                       QgsSingleSymbolRenderer, QgsStyle, QgsVectorLayer)
 from qgis.PyQt.QtCore import QSettings, Qt, QTimer
 from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (QApplication, QDockWidget,
@@ -312,8 +313,8 @@ class SurfaceDesignerDock(QDockWidget):
         yes = QMessageBox.StandardButton.Yes
         if QMessageBox.question(
                 self, "Delete surface",
-                "Delete surface '{}'? Its TIN and contour layers stay in "
-                "the design file.".format(self.surface),
+                "Delete surface '{}'? Its contour layer and TIN mesh "
+                "file are kept.".format(self.surface),
                 yes | QMessageBox.StandardButton.No) != yes:
             return
         core.delete_surface(self.path, self.surface)
@@ -412,6 +413,25 @@ class SurfaceDesignerDock(QDockWidget):
         uri = core.layer_uri(self.path, table)
         if not self.in_project(uri):
             self._add(QgsVectorLayer(uri, table, "ogr"), STYLES[what])
+
+    def show_mesh(self, name, path, stem, crs, stats):
+        """Show a surface's TIN as a mesh layer, replacing the old one."""
+        project = QgsProject.instance()
+        key = "{}|{}".format(self.path, name)
+        for layer in list(project.mapLayers().values()):
+            if layer.customProperty("qct_mesh") == key:
+                project.removeMapLayer(layer.id())
+        layer = QgsMeshLayer(path, "{} TIN".format(name), "mdal")
+        if not layer.isValid():
+            raise core.TinError("QGIS cannot open the mesh file " + path)
+        layer.setCrs(crs)
+        layer.setCustomProperty("qct_mesh", key)
+        self._add(layer, lambda lyr: style_mesh(lyr, stats))
+        for old in core.old_meshes(self.path, stem, path):
+            try:
+                os.remove(old)
+            except OSError:     # still open somewhere; removed next time
+                pass
 
     def add_raster(self, path):
         layer = QgsRasterLayer(
@@ -543,10 +563,44 @@ def depth_renderer(layer, ranges):
     layer.setRenderer(rend)
 
 
-def _style_tin(layer):
-    layer.setRenderer(QgsSingleSymbolRenderer(QgsFillSymbol.createSimple({
-        "style": "no", "outline_color": "120,144,156",
-        "outline_width": "0.1"})))
+def style_mesh(layer, stats):
+    """Coloured by level, with triangle edges for smaller surfaces."""
+    settings = layer.rendererSettings()
+    frame = settings.nativeMeshSettings()
+    frame.setEnabled(stats["triangles"] <= core.MESH_EDGES)
+    frame.setColor(QColor(90, 90, 90))
+    frame.setLineWidth(0.1)
+    settings.setNativeMeshSettings(frame)
+    group = -1
+    for index in layer.datasetGroupsIndexes():
+        meta = layer.datasetGroupMetadata(QgsMeshDatasetIndex(index, 0))
+        if meta.isScalar() and group < 0:
+            group = index
+    if group >= 0:
+        low, high = stats["z_min"], stats["z_max"]
+        high = max(high, low + 0.01)
+        # blue low, red high, from the same ramp on every QGIS version
+        ramp = QgsStyle.defaultStyle().colorRamp("Spectral")
+        if ramp is None:
+            from qgis.core import QgsGradientColorRamp
+            ramp = QgsGradientColorRamp(QColor("#d7191c"), QColor("#2b83ba"))
+        ramp.invert()
+        item = QgsColorRampShader.ColorRampItem
+        shader = QgsColorRampShader(low, high)
+        # QGIS 4 needs the source ramp when the range is set
+        shader.setSourceColorRamp(ramp.clone())
+        shader.setColorRampType(QgsColorRampShader.Type.Interpolated)
+        shader.setColorRampItemList([
+            item(low + (high - low) * k / 5, ramp.color(k / 5),
+                 "{:.2f}".format(low + (high - low) * k / 5))
+            for k in range(6)])
+        scalar = settings.scalarSettings(group)
+        scalar.setColorRampShader(shader)
+        scalar.setClassificationMinimumMaximum(low, high)
+        scalar.setOpacity(0.8)
+        settings.setScalarSettings(group, scalar)
+        settings.setActiveScalarDatasetGroup(group)
+    layer.setRendererSettings(settings)
 
 
 def _style_contours(layer):
@@ -562,5 +616,5 @@ def _style_conflicts(layer):
         "size": "3"})))
 
 
-STYLES = {"TIN": _style_tin, "contours": _style_contours,
+STYLES = {"contours": _style_contours,
           "conflicts": _style_conflicts}

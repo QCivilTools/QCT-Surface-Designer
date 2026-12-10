@@ -49,6 +49,15 @@ the map when drawn.</td></tr>
 Red on the map when drawn.</td></tr>
 </table>
 
+<h3>The TIN on the map</h3>
+<p><b>Build surface</b> adds the TIN as a mesh layer called
+<i>&lt;surface&gt; TIN</i>, coloured by level. QGIS draws meshes quickly,
+even with millions of triangles. Triangle edges are shown up to 300,000
+triangles; for larger surfaces turn them on in the layer's Symbology (Mesh).
+The mesh file (.ply, or .2dm on older QGIS) is saved next to the design file
+and replaced at each build. The first time a very large mesh is drawn, QGIS
+takes a few seconds to prepare it; after that it redraws quickly.</p>
+
 <h3>Surface from a TIN</h3>
 <ol>
 <li><b>New</b> surface. A TIN must be its only data.</li>
@@ -210,8 +219,9 @@ lines up with the DEM if the surface was made from one, otherwise with whole
 multiples of the cell size.</p>
 
 <h3>Contours and TIN</h3>
-<p>These are already layers in the design file. Right click a layer in QGIS
-and choose Export to save it in another format.</p>
+<p>Contours are a layer in the design file. The TIN is a mesh file (.ply or
+.2dm) next to it. Right click a layer in QGIS and choose Export to save it in
+another format.</p>
 """
 
 PAGES = (SURFACE, EARTHWORKS, EXPORT)

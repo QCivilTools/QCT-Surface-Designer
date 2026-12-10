@@ -238,17 +238,13 @@ class SurfaceTab(QWidget):
         if res["conflicts"]:
             log("WARNING: {:,} places where levels disagree. See the "
                 "'{} conflicts' layer.".format(len(res["conflicts"]), name))
-        faces = st["triangles"] <= core.MAX_TIN_FACES
-        if faces:
-            core.write_layer(path, name, "TIN", crs, core.tin_features(
-                res["xyz"], res["tri"]), progress)
-            self.dock.show_layer(name, "TIN")
-        else:
-            log("The TIN layer is not drawn above {:,} triangles. The "
-                "surface is saved and can be used; generate contours to "
-                "see it.".format(core.MAX_TIN_FACES))
-            if core.has_layer(path, name, "TIN"):
-                core.write_layer(path, name, "TIN", crs, [])
+        out, stem = core.mesh_path(path, name)
+        core.write_mesh(out, res["xyz"], res["tri"], progress)
+        self.dock.show_mesh(name, out, stem, crs, st)
+        if st["triangles"] > core.MESH_EDGES:
+            log("Triangle edges are hidden on the '{} TIN' layer because "
+                "there are {:,} triangles. Turn them on in the layer's "
+                "Symbology (Mesh) if needed.".format(name, st["triangles"]))
         if core.has_layer(path, name, "contours"):
             log("Contours are from the previous build. Generate them "
                 "again.")

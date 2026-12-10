@@ -3,11 +3,12 @@
 QGIS plugin for TIN surfaces and earthworks. Part of the [QCivilTools](https://github.com/QCivilTools) suite.
 Runs on QGIS 3.16 to 4.x and needs scipy, which the standard QGIS installers for Windows include.
 
-Current build: **1.0.3 (test version)**
+Current build: **1.0.4 (test version)**
 
 ## Features
 - **Surface**: build TINs from points, 3D breaklines, contour lines, DEM rasters
   (every pixel, or within a set level error) and existing TIN or mesh layers.
+  The TIN is shown as a mesh layer coloured by level, at any size.
   Outer and hide boundaries come from a layer or are drawn on the map. Set a
   maximum triangle length and generate contours. Places where breakline levels
   disagree are reported in a layer.
@@ -23,7 +24,7 @@ Each tab has help with steps and the method on the right of the panel, beside a
 Log of every message.
 
 ## Install
-Download `QCT-Surface-Designer-1_0_3.zip`, then in QGIS choose
+Download `QCT-Surface-Designer-1_0_4.zip`, then in QGIS choose
 **Plugins > Manage and Install Plugins > Install from ZIP**.
 Open the plugin from **QCivilTools > Surface Designer**.
 

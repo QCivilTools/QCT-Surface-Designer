@@ -9,6 +9,7 @@ import io
 import json
 import math
 import os
+import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -31,7 +32,7 @@ MAX_DEM_POINTS = 1500000     # DEM points that go through Delaunay
 MAX_GRID_PIXELS = 2500000    # DEM alone, every pixel
 MAX_THIN_PIXELS = 16000000   # DEM with a level error allowed
 MAX_CELLS = 40000000
-MAX_TIN_FACES = 300000
+MESH_EDGES = 300000         # mesh edges drawn up to this many triangles
 Z_NAMES = ("z", "elev", "elevation", "rl", "level", "height", "contour")
 GEOMETRY_Z = ""           # z_field value meaning "use the geometry's Z"
 
@@ -694,6 +695,74 @@ def write_layer(path, name, what, crs, rows, progress=None):
     layer.updateExtents()
     layer.triggerRepaint()
     return table
+
+
+def mesh_format():
+    """"ply" (binary, fast) where QGIS can read it, otherwise "2dm"."""
+    try:
+        from qgis.core import QgsProviderRegistry
+        meta = QgsProviderRegistry.instance().providerMetadata("mdal")
+        names = {d.name() for d in meta.meshDriversMetadata()}
+    except AttributeError:      # very old QGIS
+        names = set()
+    return "ply" if "PLY" in names else "2dm"
+
+
+def mesh_path(design, name):
+    """A new mesh file name for a surface, next to the design file.
+
+    A new name each time, as Windows locks a file that is open in QGIS.
+    """
+    stem = re.sub(r"[^\w.-]+", "_", "{}_{}_TIN".format(
+        os.path.splitext(os.path.basename(design))[0], name))
+    folder, n = os.path.dirname(design), 1
+    while True:
+        path = os.path.join(folder, "{}_{}.{}".format(stem, n,
+                                                      mesh_format()))
+        if not any(os.path.exists(os.path.splitext(path)[0] + e)
+                   for e in (".ply", ".2dm")):
+            return path, stem
+        n += 1
+
+
+def write_mesh(path, xyz, tri, progress=None):
+    """Write the TIN as a mesh file; corner levels become Bed Elevation."""
+    if progress:
+        progress(92, "Writing mesh ({:,} triangles)".format(len(tri)))
+    tmp = path + ".tmp"
+    if path.endswith(".ply"):
+        nodes = np.zeros(len(xyz), dtype=[("x", "<f8"), ("y", "<f8"),
+                                          ("z", "<f8")])
+        nodes["x"], nodes["y"], nodes["z"] = xyz.T
+        faces = np.zeros(len(tri), dtype=[("n", "u1"), ("i", "<i4", (3,))])
+        faces["n"], faces["i"] = 3, tri
+        head = ("ply\nformat binary_little_endian 1.0\n"
+                "element vertex {}\nproperty double x\nproperty double y\n"
+                "property double z\nelement face {}\n"
+                "property list uchar int vertex_indices\nend_header\n"
+                ).format(len(nodes), len(faces))
+        with open(tmp, "wb") as f:
+            f.write(head.encode("ascii"))
+            f.write(nodes.tobytes())
+            f.write(faces.tobytes())
+    else:
+        with open(tmp, "w", encoding="ascii", newline="\n") as f:
+            f.write("MESH2D\n")
+            ids = np.arange(1, len(tri) + 1)
+            np.savetxt(f, np.column_stack([ids, tri + 1, ids * 0 + 1]),
+                       fmt="E3T %d %d %d %d %d")
+            ids = np.arange(1, len(xyz) + 1)
+            np.savetxt(f, np.column_stack([ids, xyz]),
+                       fmt="ND %d %.4f %.4f %.4f")
+    os.replace(tmp, path)
+
+
+def old_meshes(design, stem, keep):
+    """Mesh files of a surface other than keep."""
+    folder = os.path.dirname(design)
+    pattern = re.compile(re.escape(stem) + r"_\d+\.(ply|2dm)$")
+    return [os.path.join(folder, f) for f in os.listdir(folder)
+            if pattern.match(f) and os.path.join(folder, f) != keep]
 
 
 def has_layer(path, name, what):
