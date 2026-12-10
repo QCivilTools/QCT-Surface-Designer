@@ -2,12 +2,12 @@
 import os
 import re
 
-from qgis.PyQt.QtWidgets import (QCheckBox, QFormLayout, QGroupBox,
+from qgis.PyQt.QtWidgets import (QCheckBox, QFormLayout,
                                  QHBoxLayout, QLabel, QVBoxLayout, QWidget)
 
 from .. import core
 from .ranges import RangeTable
-from .widgets import button, combo, fill, number
+from .widgets import button, combo, fill, group, number
 
 
 class EarthworksTab(QWidget):
@@ -18,7 +18,7 @@ class EarthworksTab(QWidget):
         self.drawn = None       # (geometry, crs)
         self.depth_layer = ""   # id of the latest depth map
         root = QVBoxLayout(self)
-        box = QGroupBox("Compare")
+        box = group("Compare", "compare")
         form = QFormLayout(box)
         self.base, self.design = combo(), combo()
         form.addRow("Existing", self.base)
@@ -58,7 +58,7 @@ class EarthworksTab(QWidget):
         form.addRow(self.depth)
         form.addRow(button("Calculate earthworks", self.calculate, True))
         root.addWidget(box)
-        box = QGroupBox("Result (solid volumes)")
+        box = group("Result (solid volumes)", "result")
         lay = QVBoxLayout(box)
         self.text = QLabel("No result yet.")
         self.text.setWordWrap(True)
@@ -67,7 +67,7 @@ class EarthworksTab(QWidget):
         self.save_btn.setEnabled(False)
         lay.addWidget(self.save_btn)
         root.addWidget(box)
-        box = QGroupBox("Depth ranges (cut -, fill +)")
+        box = group("Depth ranges (cut -, fill +)", "ranges")
         lay = QVBoxLayout(box)
         self.ranges = RangeTable()
         self.ranges.changed.connect(self._restyle)

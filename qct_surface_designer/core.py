@@ -596,16 +596,53 @@ def _wkb_polygons(p):
 
 
 def tin_features(xyz, tri):
-    p = xyz[tri]
-    n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
-    flat = np.abs(n[:, 2])
-    slope = 100 * np.hypot(n[:, 0], n[:, 1]) / np.maximum(flat, 1e-12)
-    for rec, z, s, a in zip(_wkb_polygons(p), p[:, :, 2].tolist(),
-                            slope.tolist(), (flat / 2).tolist()):
-        geom = QgsGeometry()
-        geom.fromWkb(rec.tobytes())
-        yield geom, [round(v, 4) for v in z] + [
-            round(sum(z) / 3, 4), round(s, 2), round(a, 4)]
+    """Triangles as 3D polygons with levels, slope, aspect and area."""
+    for s in range(0, len(tri), 100000):
+        p = xyz[tri[s:s + 100000]]
+        n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+        flat = np.abs(n[:, 2])
+        slope = 100 * np.hypot(n[:, 0], n[:, 1]) / np.maximum(flat, 1e-12)
+        # aspect: compass bearing the triangle faces (downhill), 0 = north
+        aspect = np.degrees(np.arctan2(n[:, 0], n[:, 1])) % 360
+        aspect = np.where(np.hypot(n[:, 0], n[:, 1]) < 1e-12, -1, aspect)
+        for rec, z, sl, asp, a in zip(
+                _wkb_polygons(p), p[:, :, 2].tolist(), slope.tolist(),
+                aspect.tolist(), (flat / 2).tolist()):
+            geom = QgsGeometry()
+            geom.fromWkb(rec.tobytes())
+            yield geom, [round(v, 4) for v in z] + [
+                round(sum(z) / 3, 4), round(sl, 2), round(asp, 1),
+                round(a, 4)]
+
+
+def point_features(xyz):
+    for i, (x, y, z) in enumerate(xyz.tolist(), 1):
+        geom = QgsGeometry.fromWkt("PointZ ({:.4f} {:.4f} {:.4f})".format(
+            x, y, z))
+        yield geom, [i, round(z, 4)]
+
+
+def outline_features(xyz, tri):
+    polys = engine.tin_outline(xyz, tri)
+    geom = QgsGeometry.fromMultiPolygonXY([
+        [[QgsPointXY(x, y) for x, y in np.vstack([r, r[:1]]).tolist()]
+         for r in poly] for poly in polys])
+    if not geom.isGeosValid():
+        geom = geom.makeValid()
+    yield geom, [len(polys), round(geom.area(), 3), round(geom.length(), 3)]
+
+
+def in_box(xyz, tri, box):
+    """Triangles whose centre is inside box, and the corners they use."""
+    if box is None:
+        return xyz, tri
+    mid = xyz[tri][:, :, :2].mean(axis=1)
+    keep = ((mid[:, 0] >= box.xMinimum()) & (mid[:, 0] <= box.xMaximum())
+            & (mid[:, 1] >= box.yMinimum()) & (mid[:, 1] <= box.yMaximum()))
+    tri = tri[keep]
+    used = np.zeros(len(xyz), dtype=bool)
+    used[tri.ravel()] = True
+    return xyz[used], (np.cumsum(used) - 1)[tri]
 
 
 def contour_features(lines, interval, major):
@@ -625,9 +662,12 @@ def conflict_features(conflicts):
 
 
 LAYOUTS = {
-    "TIN": ("PolygonZ", [("z1", "real"), ("z2", "real"), ("z3", "real"),
-                         ("avg_z", "real"), ("slope_pct", "real"),
-                         ("area_m2", "real")]),
+    "triangles": ("PolygonZ", [
+        ("z1", "real"), ("z2", "real"), ("z3", "real"), ("avg_z", "real"),
+        ("slope_pct", "real"), ("aspect_deg", "real"), ("area_m2", "real")]),
+    "points": ("PointZ", [("point", "int"), ("z", "real")]),
+    "outline": ("MultiPolygon", [("parts", "int"), ("area_m2", "real"),
+                                 ("perimeter_m", "real")]),
     "contours": ("LineStringZ", [("level", "real"), ("type", "text")]),
     "conflicts": ("Point", [("level_used", "real"),
                             ("level_ignored", "real"),

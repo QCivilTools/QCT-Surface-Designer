@@ -7,7 +7,8 @@ import traceback
 
 from qgis.core import (Qgis, QgsColorRampShader,
                        QgsCoordinateReferenceSystem,
-                       QgsCoordinateTransform, QgsGeometry, QgsLineSymbol,
+                       QgsCoordinateTransform, QgsFillSymbol, QgsGeometry,
+                       QgsLineSymbol,
                        QgsMarkerSymbol, QgsMeshDatasetIndex, QgsMeshLayer,
                        QgsMessageLog,
                        QgsProject,
@@ -18,7 +19,7 @@ from qgis.core import (Qgis, QgsColorRampShader,
 from qgis.PyQt.QtCore import QSettings, Qt, QTimer
 from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (QApplication, QDockWidget,
-                                 QFileDialog, QGroupBox, QHBoxLayout,
+                                 QFileDialog, QHBoxLayout,
                                  QInputDialog, QLabel, QMessageBox,
                                  QPlainTextEdit, QProgressBar, QScrollArea,
                                  QSplitter, QTabWidget, QTextBrowser,
@@ -27,12 +28,14 @@ from qgis.PyQt.QtWidgets import (QApplication, QDockWidget,
 from . import core, help_text
 from .maptool import PolygonTool, outline
 from .tabs.earthworks_tab import EarthworksTab
-from .tabs.export_tab import ExportTab
+from .tabs.exchange_tab import ExchangeTab
+from .tabs.planned_tab import PlannedTab
 from .tabs.surface_tab import SurfaceTab
-from .tabs.widgets import button, combo, fill
+from .tabs.widgets import button, combo, fill, group
 
 TITLE = "QCT Surface Designer"
 SCOPE = "QCTSurfaceDesigner"
+WIDE = 640          # panel width at which Help and Log move beside the tools
 
 
 def plugin_version():
@@ -70,34 +73,47 @@ class SurfaceDesignerDock(QDockWidget):
     def _build_ui(self):
         body = QWidget()
         root = QVBoxLayout(body)
-        box = QGroupBox("Active surface")
-        lay = QVBoxLayout(box)
-        row = QHBoxLayout()
+        box = group("Design file", "file")
+        row = QHBoxLayout(box)
         self.file_label = QLabel()
+        self.file_label.setMinimumWidth(10)
         row.addWidget(self.file_label, 1)
         row.addWidget(button("New file", self.new_file, tip="New design file"))
         row.addWidget(button("Open", self.open_file,
                              tip="Open a design file"))
-        lay.addLayout(row)
-        row = QHBoxLayout()
+        self.float_btn = button("Float", self.toggle_float,
+                                tip="Use the panel as its own window, or "
+                                    "dock it again")
+        row.addWidget(self.float_btn)
+        root.addWidget(box)
+        self.tabs = QTabWidget()
+        self.tabs.setUsesScrollButtons(True)
+        self.tabs.setElideMode(Qt.TextElideMode.ElideNone)
+        self.surface_tab = SurfaceTab(self)
+        self.earthworks_tab = EarthworksTab(self)
+        self.exchange_tab = ExchangeTab(self)
+        # the Definition tab's own surface: choose, add, delete
+        box = group("Surface", "surface")
+        row = QHBoxLayout(box)
         self.surfaces = combo()
         self.surfaces.currentIndexChanged.connect(
             lambda _: self.set_surface(self.surfaces.currentData() or ""))
         row.addWidget(self.surfaces, 1)
         self.new_btn = button("New", self.new_surface, tip="New surface")
         self.del_btn = button("Delete", self.delete_surface,
-                              tip="Delete the active surface")
+                              tip="Delete this surface")
         row.addWidget(self.new_btn)
         row.addWidget(self.del_btn)
-        lay.addLayout(row)
-        root.addWidget(box)
-        self.tabs = QTabWidget()
-        self.surface_tab = SurfaceTab(self)
-        self.earthworks_tab = EarthworksTab(self)
-        self.export_tab = ExportTab(self)
-        for tab, name in ((self.surface_tab, "Surface"),
-                          (self.earthworks_tab, "Earthworks"),
-                          (self.export_tab, "Export")):
+        self.surface_tab.layout().insertWidget(0, box)
+        self.all_tabs = [
+            (self.surface_tab, "Definition"),
+            (PlannedTab("analysis"), "Analysis"),
+            (PlannedTab("features"), "Feature Lines"),
+            (PlannedTab("grading"), "Grading"),
+            (self.earthworks_tab, "Earthworks"),
+            (PlannedTab("edits"), "Edits"),
+            (self.exchange_tab, "Exchange")]
+        for tab, name in self.all_tabs:
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setHorizontalScrollBarPolicy(
@@ -138,7 +154,8 @@ class SurfaceDesignerDock(QDockWidget):
         self.side = QTabWidget()
         self.side.addTab(self.help, "Help")
         self.side.addTab(log_page, "Log")
-        self.side.setMinimumWidth(220)
+        self.side.setMinimumWidth(200)
+        self.side.setMinimumHeight(160)
         self.side.setVisible(
             QSettings().value(SCOPE + "/help", "yes") != "no")
         self.split = QSplitter(Qt.Orientation.Horizontal)
@@ -150,6 +167,9 @@ class SurfaceDesignerDock(QDockWidget):
         self.setWidget(self.split)
         self.tabs.currentChanged.connect(self._help_page)
         self._help_page()
+        self.topLevelChanged.connect(self._floated)
+        self.help_btn.setText("Hide help and log" if not self.side.isHidden()
+                              else "Show help and log")
 
     def shutdown(self):
         """Disconnect from QGIS before the plugin is unloaded."""
@@ -159,6 +179,7 @@ class SurfaceDesignerDock(QDockWidget):
         project.readProject.disconnect(self._project_changed)
         project.cleared.disconnect(self._project_changed)
         self.timer.stop()
+        self.save_place()
         if self.tool is not None:
             self.tool.remove()
             self.tool = None
@@ -326,7 +347,7 @@ class SurfaceDesignerDock(QDockWidget):
             return
         self.new_btn.setEnabled(bool(self.path))
         self.del_btn.setEnabled(bool(self.surface))
-        for tab in (self.surface_tab, self.earthworks_tab, self.export_tab):
+        for tab, _ in self.all_tabs:
             tab.refresh()
         self.show_outlines()
 
@@ -501,6 +522,7 @@ class SurfaceDesignerDock(QDockWidget):
         self.show_outlines()
 
     def hideEvent(self, event):
+        self.save_place()
         super().hideEvent(event)
         self.show_outlines()
 
@@ -513,7 +535,8 @@ class SurfaceDesignerDock(QDockWidget):
         show = self.side.isHidden()
         QSettings().setValue(SCOPE + "/help", "yes" if show else "no")
         self.side.setVisible(show)
-        self.fit_width()
+        self.help_btn.setText("Hide help and log" if show
+                              else "Show help and log")
 
     def save_log(self):
         out = self.ask_save("Save log", "surface_designer_log.txt",
@@ -523,19 +546,70 @@ class SurfaceDesignerDock(QDockWidget):
                 f.write(self.log_box.toPlainText() + "\n")
             self.log("Saved log to " + out)
 
-    def fit_width(self):
-        """Make the panel wide enough for what it shows."""
-        wide = not self.side.isHidden()
-        self.help_btn.setText("Hide help and log" if wide
-                              else "Show help and log")
-        width = 680 if wide else 350
-        if self.isFloating():
-            self.resize(width, self.height())
+    # ------------------------------------------------- window layout
+    def resizeEvent(self, event):
+        """Help and Log sit beside the tools when there is room, else
+        below them."""
+        super().resizeEvent(event)
+        wide = self.width() >= WIDE
+        want = (Qt.Orientation.Horizontal if wide
+                else Qt.Orientation.Vertical)
+        if self.split.orientation() != want:
+            self.split.setOrientation(want)
+            if wide:
+                self.split.setSizes([360, max(self.width() - 360, 200)])
+            else:
+                self.split.setSizes([max(self.height() - 220, 300), 220])
+
+    def toggle_float(self):
+        self.setFloating(not self.isFloating())
+
+    def _floated(self, floating):
+        """A floating panel behaves like a normal window that can be
+        maximised; docking it again restores the docked look."""
+        self.float_btn.setText("Dock" if floating else "Float")
+        if floating:
+            self.setWindowFlags(
+                Qt.WindowType.Window
+                | Qt.WindowType.CustomizeWindowHint
+                | Qt.WindowType.WindowTitleHint
+                | Qt.WindowType.WindowMinMaxButtonsHint
+                | Qt.WindowType.WindowCloseButtonHint)
+            self.show()
+
+    def restore_place(self):
+        """Put the panel back where it was last time."""
+        settings = QSettings()
+        if settings.value(SCOPE + "/floating", "no") == "yes":
+            self.setFloating(True)
+            geometry = settings.value(SCOPE + "/geometry")
+            if geometry:
+                self.restoreGeometry(geometry)
+            else:
+                self.resize(1000, 760)
         else:
+            width = int(settings.value(SCOPE + "/width", 700))
             self.iface.mainWindow().resizeDocks(
                 [self], [width], Qt.Orientation.Horizontal)
-        if wide:
-            self.split.setSizes([350, width - 350])
+
+    def save_place(self):
+        settings = QSettings()
+        settings.setValue(SCOPE + "/floating",
+                          "yes" if self.isFloating() else "no")
+        if self.isFloating():
+            settings.setValue(SCOPE + "/geometry", self.saveGeometry())
+        else:
+            settings.setValue(SCOPE + "/width", self.width())
+
+    def view_box(self, crs):
+        """The map view as a rectangle in crs."""
+        canvas = self.iface.mapCanvas()
+        box = canvas.extent()
+        source = canvas.mapSettings().destinationCrs()
+        if source != crs:
+            box = QgsCoordinateTransform(
+                source, crs, QgsProject.instance()).transformBoundingBox(box)
+        return box
 
 
 def depth_renderer(layer, ranges):
@@ -616,5 +690,24 @@ def _style_conflicts(layer):
         "size": "3"})))
 
 
-STYLES = {"contours": _style_contours,
-          "conflicts": _style_conflicts}
+def _style_triangles(layer):
+    layer.setRenderer(QgsSingleSymbolRenderer(QgsFillSymbol.createSimple({
+        "style": "no", "outline_color": "120,144,156",
+        "outline_width": "0.1"})))
+
+
+def _style_points(layer):
+    layer.setRenderer(QgsSingleSymbolRenderer(QgsMarkerSymbol.createSimple({
+        "name": "circle", "color": "33,33,33", "outline_style": "no",
+        "size": "0.8"})))
+
+
+def _style_outline(layer):
+    layer.setRenderer(QgsSingleSymbolRenderer(QgsFillSymbol.createSimple({
+        "style": "no", "outline_color": "21,101,192",
+        "outline_width": "0.6"})))
+
+
+STYLES = {"contours": _style_contours, "conflicts": _style_conflicts,
+          "triangles": _style_triangles, "points": _style_points,
+          "outline": _style_outline}

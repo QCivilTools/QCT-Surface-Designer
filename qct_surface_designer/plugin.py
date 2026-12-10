@@ -39,6 +39,6 @@ class SurfaceDesignerPlugin:
             self.dock = SurfaceDesignerDock(self.iface)
             self.iface.addDockWidget(
                 Qt.DockWidgetArea.RightDockWidgetArea, self.dock)
-            self.dock.fit_width()
+            self.dock.restore_place()
         self.dock.show()
         self.dock.raise_()

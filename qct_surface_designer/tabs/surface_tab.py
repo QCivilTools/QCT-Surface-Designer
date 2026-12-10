@@ -1,11 +1,11 @@
 """Surface tab: sources, build and contours."""
 from qgis.PyQt.QtCore import QSignalBlocker
-from qgis.PyQt.QtWidgets import (QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+from qgis.PyQt.QtWidgets import (QFormLayout, QHBoxLayout, QLabel,
                                  QListWidget, QSpinBox, QVBoxLayout, QWidget)
 
 from .. import core
 from .. import geometry_tin as engine
-from .widgets import button, combo, fill, number
+from .widgets import button, combo, fill, group, number
 
 
 class SurfaceTab(QWidget):
@@ -14,7 +14,7 @@ class SurfaceTab(QWidget):
         self.dock = dock
         root = QVBoxLayout(self)
 
-        box = QGroupBox("Add data")
+        box = group("Add data", "add")
         form = QFormLayout(box)
         self.kind = combo()
         fill(self.kind, [(v, k) for k, v in core.KINDS.items()])
@@ -42,7 +42,7 @@ class SurfaceTab(QWidget):
         form.addRow(row)
         root.addWidget(box)
 
-        box = QGroupBox("Surface data")
+        box = group("Surface data", "data")
         lay = QVBoxLayout(box)
         self.sources = QListWidget()
         self.sources.setFixedHeight(96)
@@ -72,7 +72,7 @@ class SurfaceTab(QWidget):
         lay.addWidget(self.state)
         root.addWidget(box)
 
-        box = QGroupBox("Contours")
+        box = group("Contours", "contours")
         form = QFormLayout(box)
         self.interval = number(0.5, 0.01, 1000)
         self.major = QSpinBox()

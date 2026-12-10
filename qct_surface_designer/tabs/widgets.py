@@ -1,4 +1,5 @@
 """Small shared widget helpers."""
+from qgis.gui import QgsCollapsibleGroupBox
 from qgis.PyQt.QtWidgets import (QComboBox, QDoubleSpinBox, QPushButton,
                                  QSizePolicy)
 
@@ -46,3 +47,22 @@ def button(text, slot, primary=False, tip=""):
     b.setToolTip(tip)
     b.clicked.connect(lambda _=False: slot())
     return b
+
+
+def group(title, key):
+    """A group box that folds up to its title; the state is remembered."""
+    box = QgsCollapsibleGroupBox(title)
+    box.setObjectName("qct_sd_" + key)
+    box.setSaveCollapsedState(True)
+    return box
+
+
+def surface_picker(dock):
+    """A combo of the design file's surfaces."""
+    box = combo()
+    box.setToolTip("Surfaces in the design file")
+    return box
+
+
+def fill_surfaces(box, dock):
+    fill(box, [(n, n) for n in dock.surface_names()])

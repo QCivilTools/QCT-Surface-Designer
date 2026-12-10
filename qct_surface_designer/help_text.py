@@ -1,6 +1,18 @@
 """Help pages shown on the right of the panel, one for each tab."""
 
 LOG_NOTE = """
+<h3>The panel</h3>
+<ul>
+<li>Each tab is a separate tool and chooses its own surfaces.</li>
+<li>Click a group title to fold it away.</li>
+<li><b>Float</b> turns the panel into its own window that you can move,
+resize or maximise. <b>Dock</b> puts it back. Its place and size are
+remembered.</li>
+<li>Help and Log sit beside the tools when the panel is wide, and below
+them when it is narrow. <b>Hide help and log</b> gives all the space to the
+tools.</li>
+</ul>
+
 <h3>Log</h3>
 <p>The <b>Log</b> tab beside this help lists every message with its time:
 builds, volumes, warnings and errors. The latest message also shows under
@@ -13,10 +25,10 @@ h2{color:#1565C0;margin-bottom:2px} h3{color:#1565C0;margin-bottom:2px}
 li{margin-bottom:3px} td{padding:2px 6px 2px 0}
 </style>"""
 
-SURFACE = """
-<h2>Surface</h2>
-<p>Makes a TIN (a surface of triangles) from survey, design lines or a
-DEM.</p>
+DEFINITION = """
+<h2>Definition</h2>
+<p>Makes a surface: a TIN (triangles) from survey, design lines, a DEM or an
+existing TIN. Choose the surface to work on at the top of this tab.</p>
 
 <h3>How to use</h3>
 <ol>
@@ -66,7 +78,8 @@ takes a few seconds to prepare it; after that it redraws quickly.</p>
 </ol>
 <p>It reads 3D triangle polygons (Road Design Suite, Surface Designer), QCT
 Surfaces shapefiles (Z1, Z2, Z3 fields) and QGIS mesh layers. The triangles
-are not changed. To make a raster from it, use the <b>Export</b> tab.</p>
+are not changed. To make a raster or other layers from it, use the
+<b>Exchange</b> tab.</p>
 
 <h3>Drawing on the map</h3>
 <ul>
@@ -200,23 +213,37 @@ DEM pixel size first.</p>
 counted in the volumes.</p>
 """
 
-EXPORT = """
-<h2>Export</h2>
-<p>Saves the active surface, chosen at the top of the panel.</p>
+EXCHANGE = """
+<h2>Exchange</h2>
+<p>Turns a surface into other layers and files. Choose the surface at the top
+of this tab.</p>
 
-<h3>How to use</h3>
-<ul>
-<li><b>GeoTIFF</b>: set the cell size, then <b>Export GeoTIFF</b>. The
-raster is added to the map.</li>
-<li><b>CSV</b>: saves every TIN corner as point, easting, northing, level
-and code. The code is the surface name.</li>
-</ul>
+<h3>Convert to layers</h3>
+<p>Each layer is written to the design file and added to the map. Running it
+again replaces it.</p>
+<table>
+<tr><td><b>Triangles</b></td><td>Each triangle as a 3D polygon with corner
+levels (z1, z2, z3), average level, slope %, aspect and area. Aspect is the
+compass bearing the triangle faces, 0 = north; flat triangles get -1.</td></tr>
+<tr><td><b>Points</b></td><td>Every triangle corner as a 3D point with its
+level.</td></tr>
+<tr><td><b>Outline</b></td><td>The outer edge of the surface with its holes,
+as one polygon. Useful as an Earthworks boundary.</td></tr>
+</table>
+<p>For a large surface, tick <b>Only in the current map view</b> to convert
+just what you can see. A million triangles take a few minutes to write.</p>
 
-<h3>Method</h3>
-<p>Each GeoTIFF cell takes the TIN level at the cell centre, read from the
-triangle plane. Cells outside the surface are NoData (-9999). The grid
+<h3>GeoTIFF</h3>
+<p>Set the cell size, then <b>Export GeoTIFF</b>. The raster is added to the
+map. For a surface made from a DEM, the DEM's pixel size is suggested.</p>
+<p><b>Method</b>: each cell takes the TIN level at the cell centre, read from
+the triangle plane. Cells outside the surface are NoData (-9999). The grid
 lines up with the DEM if the surface was made from one, otherwise with whole
 multiples of the cell size.</p>
+
+<h3>Points file</h3>
+<p>Saves every triangle corner as point, easting, northing, level and code
+(the surface name) in a CSV file.</p>
 
 <h3>Contours and TIN</h3>
 <p>Contours are a layer in the design file. The TIN is a mesh file (.ply or
@@ -224,9 +251,21 @@ multiples of the cell size.</p>
 another format.</p>
 """
 
-PAGES = (SURFACE, EARTHWORKS, EXPORT)
+
+def _planned(key):
+    from .tabs.planned_tab import PLANNED
+    title, items = PLANNED[key]
+    return "<h2>{}</h2><p>Coming in a later version:</p><ul>{}</ul>".format(
+        title, "".join("<li>{}</li>".format(i) for i in items))
+
+
+PAGES = (DEFINITION, "analysis", "features", "grading", EARTHWORKS, "edits",
+         EXCHANGE)
 
 
 def page(index, version):
+    text = PAGES[index]
+    if "<" not in text:
+        text = _planned(text)
     return "{}{}{}<hr><p>QCT Surface Designer {}</p>".format(
-        STYLE, PAGES[index], LOG_NOTE, version)
+        STYLE, text, LOG_NOTE, version)

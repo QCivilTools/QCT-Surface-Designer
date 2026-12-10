@@ -905,6 +905,51 @@ def level_mismatch(xy, z):
     return float((high - low).mean())
 
 
+def tin_outline(xyz, tri):
+    """Outer edges and holes of a TIN as polygons.
+
+    Returns [[outer ring, hole, ...], ...], rings as (n, 2) arrays without
+    the closing point. Triangles are anticlockwise, so an outer ring runs
+    anticlockwise and a hole clockwise.
+    """
+    n = len(xyz)
+    e = np.vstack([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
+    key = e[:, 0] * n + e[:, 1]
+    back = e[:, 1] * n + e[:, 0]
+    edge = e[~np.isin(key, back)]
+    nxt = {}
+    for a, b in edge.tolist():
+        nxt.setdefault(a, []).append(b)
+    rings = []
+    for start in list(nxt):
+        while nxt.get(start):
+            ring, cur = [start], nxt[start].pop()
+            for _ in range(len(edge) + 1):
+                if cur == start:
+                    break
+                ring.append(cur)
+                if not nxt.get(cur):
+                    break
+                cur = nxt[cur].pop()
+            if cur == start and len(ring) > 2:
+                rings.append(xyz[ring, :2])
+    area = [0.5 * float(np.sum(r[:, 0] * np.roll(r[:, 1], -1)
+                               - np.roll(r[:, 0], -1) * r[:, 1]))
+            for r in rings]
+    shells = sorted([i for i, a in enumerate(area) if a > 0],
+                    key=lambda i: area[i])
+    out = {i: [rings[i]] for i in shells}
+    for i, a in enumerate(area):
+        if a >= 0:
+            continue
+        p = rings[i][:1]
+        for s in shells:            # smallest shell that holds the hole
+            if points_in_polygon(p, [rings[s]])[0]:
+                out[s].append(rings[i])
+                break
+    return [out[i] for i in sorted(out, key=lambda i: -area[i])]
+
+
 def tin_stats(xyz, tri):
     plan = full = 0.0
     for s in range(0, len(tri), 500000):
