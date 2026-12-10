@@ -9,7 +9,7 @@ Works on QGIS 3.16 to 4.x. Needs scipy.
   map and CSV summary.
 - **Export**: GeoTIFF and TIN points CSV.
 
-Open it from **QCivilTools > Surface Designer**. Instructions are on the left of
+Open it from **QCivilTools > Surface Designer**. Help and the Log are on the right of
 the panel.
 
 Licence: GPL-3.0-or-later

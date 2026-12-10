@@ -6,6 +6,8 @@ Breaklines are first joined wherever they meet, then inserted into a
 Delaunay triangulation one by one, so they can never cross each other
 during triangulation. Every loop has a fixed end.
 """
+import math
+
 import numpy as np
 
 SNAP = 0.005          # m - points closer than this are one point
@@ -1061,7 +1063,8 @@ def polygon_cover(polygons, x0, y1, cell, ncols, nrows):
 def cut_fill(base, design, cell, cover=None):
     """Volumes between two grids. Depth = design - base, so fill is +.
 
-    Returns (result dict, depth grid).
+    Returns (result dict, depth grid, weight grid). The weight is the
+    share of each cell that counts.
     """
     depth = design - base
     weight = np.isfinite(depth) * 1.0
@@ -1082,7 +1085,66 @@ def cut_fill(base, design, cell, cover=None):
     res["net_volume"] = res["cut_volume"] - res["fill_volume"]
     if cover is not None:
         res["missing_area"] = float(cover.sum() * area) - res["total_area"]
-    return res, depth
+    return res, depth, weight
+
+
+# --------------------------------------------------------- depth ranges
+
+MAX_RANGES = 60
+
+
+def make_ranges(low, high, method, value):
+    """Depth ranges [(from, to)] covering low..high.
+
+    method "interval": ranges value apart on whole multiples of it.
+    method "count": value ranges in cut and value ranges in fill.
+    0 is always a range edge, so no range mixes cut and fill.
+    """
+    low, high = min(low, 0.0), max(high, 0.0)
+    if low < 0:
+        low = math.floor(low * 1000 - 1e-6) / 1000
+    if high > 0:
+        high = math.ceil(high * 1000 + 1e-6) / 1000
+    if high - low < 0.002:
+        low, high = -0.001, 0.001
+    if method == "interval":
+        a = math.floor(low / value + 1e-9)
+        b = math.ceil(high / value - 1e-9)
+        if b - a > MAX_RANGES:
+            raise TinError("That interval gives {} ranges. Use a larger "
+                           "interval.".format(b - a))
+        edges = [round(k * value, 6) for k in range(a, max(b, a + 1) + 1)]
+    else:
+        n = int(value)
+        edges = []
+        if low < 0:
+            edges += [round(low * (1 - k / n), 6) for k in range(n)]
+        edges.append(0.0)
+        if high > 0:
+            edges += [round(high * k / n, 6) for k in range(1, n + 1)]
+    return list(zip(edges[:-1], edges[1:]))
+
+
+def range_stats(depth, weight, cell, ranges):
+    """Area and volume in each range.
+
+    A range includes its From depth; the last includes its To depth too.
+    Volumes are positive for cut and fill alike. Returns
+    ([(area, volume)], area outside every range).
+    """
+    good = np.isfinite(depth) & (weight > 0)
+    d, w = depth[good], weight[good]
+    size = cell * cell
+    used = np.zeros(len(d), dtype=bool)
+    out = []
+    top = max((r[1] for r in ranges), default=0.0)
+    for low, high in ranges:
+        hit = (d >= low) & ((d < high) | ((d == high) & (high == top)))
+        hit &= ~used
+        used |= hit
+        out.append((float(w[hit].sum() * size),
+                    float(np.abs(d[hit] * w[hit]).sum() * size)))
+    return out, float(w[~used].sum() * size)
 
 
 # ------------------------------------------------------------- contours

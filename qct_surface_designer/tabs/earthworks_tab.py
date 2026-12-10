@@ -6,6 +6,7 @@ from qgis.PyQt.QtWidgets import (QCheckBox, QFormLayout, QGroupBox,
                                  QHBoxLayout, QLabel, QVBoxLayout, QWidget)
 
 from .. import core
+from .ranges import RangeTable
 from .widgets import button, combo, fill, number
 
 
@@ -15,6 +16,7 @@ class EarthworksTab(QWidget):
         self.dock = dock
         self.result = None
         self.drawn = None       # (geometry, crs)
+        self.depth_layer = ""   # id of the latest depth map
         root = QVBoxLayout(self)
         box = QGroupBox("Compare")
         form = QFormLayout(box)
@@ -65,6 +67,12 @@ class EarthworksTab(QWidget):
         self.save_btn.setEnabled(False)
         lay.addWidget(self.save_btn)
         root.addWidget(box)
+        box = QGroupBox("Depth ranges (cut -, fill +)")
+        lay = QVBoxLayout(box)
+        self.ranges = RangeTable()
+        self.ranges.changed.connect(self._restyle)
+        lay.addWidget(self.ranges)
+        root.addWidget(box)
         root.addStretch()
         self._options()
 
@@ -81,6 +89,8 @@ class EarthworksTab(QWidget):
     def reset(self):
         """Start again when another design file or project opens."""
         self.result = None
+        self.depth_layer = ""
+        self.ranges.load()
         self.drawn = self.dock.saved_area()
         if self.drawn is not None:
             self.mode.setCurrentIndex(self.mode.findData("draw"))
@@ -156,8 +166,9 @@ class EarthworksTab(QWidget):
                               "built.".format(m.name))
         polygons, area_name = self._polygons(base.crs)
         out = self._depth_path(base, design) if self.depth.isChecked() else ""
-        res = core.earthworks(base, design, self.cell.value(), polygons,
-                              out, progress)
+        res, (depth, weight) = core.earthworks(
+            base, design, self.cell.value(), polygons, out, progress)
+        self.ranges.set_grid((depth, weight, self.cell.value()))
         res["area_name"] = area_name
         self.result = res
         self.text.setText("<table>" + "".join(
@@ -172,7 +183,12 @@ class EarthworksTab(QWidget):
                           "one of the surfaces and is not counted.".format(
                               res["missing_area"]))
         if out:
-            self.dock.show_depth(out, res)
+            self.depth_layer = self.dock.show_depth(
+                out, res, self.ranges.ranges)
+
+    def _restyle(self):
+        """Ranges changed: restyle the latest depth map if it is open."""
+        self.dock.style_depth(self.depth_layer, self.ranges.ranges)
 
     def _depth_path(self, base, design):
         """A new file each time, as Windows locks rasters in use."""
@@ -191,5 +207,6 @@ class EarthworksTab(QWidget):
                                  "CSV (*.csv)")
         if out:
             self.dock.run("Save CSV", lambda _: (
-                core.export_earthworks_csv(self.result, out),
+                core.export_earthworks_csv(self.result, out,
+                                           self.ranges.rows()),
                 self.dock.log("Saved " + out)))

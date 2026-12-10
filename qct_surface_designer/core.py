@@ -835,7 +835,7 @@ def earthworks(base, design, cell, polygons=None, depth_path="",
     cover = None
     if polygons:
         cover = engine.polygon_cover(polygons, x0, y1, cell, ncols, nrows)
-    res, depth = engine.cut_fill(a, b, cell, cover)
+    res, depth, weight = engine.cut_fill(a, b, cell, cover)
     if polygons:
         # area of the polygon outside the surfaces' shared extent counts
         # as missing too
@@ -849,7 +849,7 @@ def earthworks(base, design, cell, polygons=None, depth_path="",
     res["base"], res["design"] = base.name, design.name
     if depth_path:
         write_geotiff(depth_path, depth, x0, y1, cell, base.crs)
-    return res
+    return res, (depth, weight)
 
 
 def earthworks_rows(res):
@@ -867,7 +867,7 @@ def earthworks_rows(res):
     return rows
 
 
-def export_earthworks_csv(res, out):
+def export_earthworks_csv(res, out, ranges=()):
     with open(out, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         w.writerow(["Earthworks summary", "", ""])
@@ -878,3 +878,11 @@ def export_earthworks_csv(res, out):
         w.writerow(["Solid volumes, no bulking or compaction", "", ""])
         for label, value, unit in earthworks_rows(res):
             w.writerow([label, "{:.3f}".format(value), unit])
+        if ranges:
+            w.writerow([])
+            w.writerow(["Depth ranges (fill +, cut -)"])
+            w.writerow(["Type", "From (m)", "To (m)", "Area (m²)",
+                        "Volume (m³)"])
+            for kind, low, high, area, vol in ranges:
+                w.writerow([kind, "{:.3f}".format(low), "{:.3f}".format(high),
+                            "{:.3f}".format(area), "{:.3f}".format(vol)])

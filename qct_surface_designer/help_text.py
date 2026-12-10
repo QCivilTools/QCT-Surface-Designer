@@ -1,4 +1,12 @@
-"""Help pages shown on the left of the panel, one for each tab."""
+"""Help pages shown on the right of the panel, one for each tab."""
+
+LOG_NOTE = """
+<h3>Log</h3>
+<p>The <b>Log</b> tab beside this help lists every message with its time:
+builds, volumes, warnings and errors. The latest message also shows under
+the progress bar. Warnings open the Log tab. <b>Save log</b> writes it to a
+text file. The messages also go to the QGIS Log Messages panel.</p>
+"""
 
 STYLE = """<style>
 h2{color:#1565C0;margin-bottom:2px} h3{color:#1565C0;margin-bottom:2px}
@@ -95,7 +103,7 @@ million pixels.</li>
 worst ones until every pixel is within the error you set.</li>
 </ul>
 <p>After the build, the surface is checked against every DEM pixel and the
-differences are shown in the message box.</p>
+differences are shown in the Log tab.</p>
 <p>The surface stops at the outer pixel centres, half a pixel inside the DEM
 edge. If you mix a DEM with points or breaklines, all the points are
 triangulated together, the limit is 1.5 million pixels and NoData gaps are
@@ -131,10 +139,24 @@ click to finish</li>
 <p>The drawn boundary is orange. It stays on the map and is saved with the
 QGIS project. <b>Clear</b> removes it.</p>
 
-<h3>Depth map</h3>
-<p><span style="color:#b2182b"><b>Red is cut</b></span>,
-<span style="color:#2166ac"><b>blue is fill</b></span>. In the raster, fill
-is positive and cut is negative.</p>
+<h3>Depth ranges</h3>
+<p>The table splits the area by cut or fill depth and gives the area and
+volume of each range. The depth map uses the same colours. Cut depths are
+negative, fill depths positive. Volumes are shown positive for both.</p>
+<ol>
+<li>Choose <b>Equal interval</b> (for example every 0.5 m) or <b>Number of
+ranges</b> (the same number in cut and in fill).</li>
+<li>Choose <b>Colours</b>. Cut takes the first half of the ramp, fill the
+second half. Red-blue gives red cut and blue fill.</li>
+<li><b>Create ranges</b>. It uses the depths of the last calculation.</li>
+<li>To change a range, double click its <b>From</b> or <b>To</b>. Click a
+colour to change it. <b>Add</b> and <b>Remove</b> change the rows.</li>
+</ol>
+<p>The table and depth map update straight away. The ranges are kept with
+the QGIS project and used for the next calculation. A range includes its
+From depth but not its To depth, except for the deepest fill range. Depths
+outside every range are clear on the map and shown under the table.</p>
+<p><b>Save CSV</b> includes the table.</p>
 
 <h3>Method</h3>
 <p><b>Grid method.</b> The area is divided into square cells.</p>
@@ -196,5 +218,5 @@ PAGES = (SURFACE, EARTHWORKS, EXPORT)
 
 
 def page(index, version):
-    return "{}{}<hr><p>QCT Surface Designer {}</p>".format(
-        STYLE, PAGES[index], version)
+    return "{}{}{}<hr><p>QCT Surface Designer {}</p>".format(
+        STYLE, PAGES[index], LOG_NOTE, version)

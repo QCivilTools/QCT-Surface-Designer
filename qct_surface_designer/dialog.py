@@ -1,5 +1,6 @@
 """Main dock panel. Holds the open design file and runs the tabs."""
 import configparser
+from datetime import datetime
 import os
 import sqlite3
 import traceback
@@ -106,28 +107,44 @@ class SurfaceDesignerDock(QDockWidget):
         self.progress = QProgressBar()
         self.progress.setValue(0)
         root.addWidget(self.progress)
-        self.log_box = QPlainTextEdit()
-        self.log_box.setReadOnly(True)
-        self.log_box.setMaximumBlockCount(500)
-        self.log_box.setFixedHeight(96)
-        root.addWidget(self.log_box)
+        self.last = QLabel()
+        self.last.setToolTip("Latest message. The full list is in the Log "
+                             "tab.")
+        self.last.setMinimumWidth(10)
+        root.addWidget(self.last)
         row = QHBoxLayout()
         row.addWidget(QLabel("Version " + plugin_version()), 1)
-        self.help_btn = button("Hide help", self.toggle_help)
+        self.help_btn = button("Hide help and log", self.toggle_help)
         row.addWidget(self.help_btn)
         root.addLayout(row)
         self.body = body
         body.setMinimumWidth(320)
+        # right side: Help and Log
         self.help = QTextBrowser()
         self.help.setOpenExternalLinks(True)
-        self.help.setMinimumWidth(200)
-        self.help.setVisible(
+        log_page = QWidget()
+        lay = QVBoxLayout(log_page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.log_box = QPlainTextEdit()
+        self.log_box.setReadOnly(True)
+        self.log_box.setMaximumBlockCount(5000)
+        lay.addWidget(self.log_box)
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(button("Clear", self.log_box.clear))
+        row.addWidget(button("Save log", self.save_log))
+        lay.addLayout(row)
+        self.side = QTabWidget()
+        self.side.addTab(self.help, "Help")
+        self.side.addTab(log_page, "Log")
+        self.side.setMinimumWidth(220)
+        self.side.setVisible(
             QSettings().value(SCOPE + "/help", "yes") != "no")
         self.split = QSplitter(Qt.Orientation.Horizontal)
-        self.split.addWidget(self.help)
         self.split.addWidget(body)
-        self.split.setStretchFactor(0, 1)
-        self.split.setStretchFactor(1, 0)
+        self.split.addWidget(self.side)
+        self.split.setStretchFactor(0, 0)
+        self.split.setStretchFactor(1, 1)
         self.split.setChildrenCollapsible(False)
         self.setWidget(self.split)
         self.tabs.currentChanged.connect(self._help_page)
@@ -153,10 +170,21 @@ class SurfaceDesignerDock(QDockWidget):
 
     # ------------------------------------------------- messages and jobs
     def log(self, text):
-        self.log_box.appendPlainText(text)
+        """Add a line to the Log tab and the QGIS Log Messages panel."""
+        self.log_box.appendPlainText(
+            "{}  {}".format(datetime.now().strftime("%H:%M:%S"), text))
+        self.log_box.verticalScrollBar().setValue(
+            self.log_box.verticalScrollBar().maximum())
+        self.last.setText(text)
+        self.last.setStyleSheet("color:#b45309;" if text.startswith(
+            "WARNING") else "")
+        QgsMessageLog.logMessage(text, TITLE, Qgis.MessageLevel.Info)
 
     def warn(self, text):
         self.log(text)
+        self.last.setStyleSheet("color:#c62828;")
+        if not self.side.isHidden():
+            self.side.setCurrentIndex(1)
         self.iface.messageBar().pushMessage(
             TITLE, text, Qgis.MessageLevel.Warning, 8)
 
@@ -390,31 +418,23 @@ class SurfaceDesignerDock(QDockWidget):
             path, os.path.splitext(os.path.basename(path))[0])
         self._add(layer)
 
-    def show_depth(self, path, res):
+    def show_depth(self, path, res, ranges):
+        """Add a cut/fill depth map; returns its layer id."""
         layer = QgsRasterLayer(path, "Cut/fill {} to {}".format(
             res["base"], res["design"]))
         layer.setCustomProperty("qct_cutfill", True)
-        top = max(res["max_cut"], res["max_fill"], 0.01)
+        self._add(layer, lambda lyr: depth_renderer(lyr, ranges))
+        return layer.id()
 
-        def style(lyr):
-            ramp = QgsColorRampShader(-top, top)
-            ramp.setColorRampType(QgsColorRampShader.Type.Interpolated)
-            item = QgsColorRampShader.ColorRampItem
-            ramp.setColorRampItemList([
-                item(v * top, QColor(c), "{} {:.2f} m".format(
-                    "Cut" if v < 0 else "Fill", abs(v * top))
-                    if v else "No change")
-                for v, c in ((-1, "#b2182b"), (-0.5, "#ef8a62"),
-                             (0, "#f7f7f7"), (0.5, "#67a9cf"),
-                             (1, "#2166ac"))])
-            shader = QgsRasterShader()
-            shader.setRasterShaderFunction(ramp)
-            rend = QgsSingleBandPseudoColorRenderer(
-                lyr.dataProvider(), 1, shader)
-            rend.setClassificationMin(-top)
-            rend.setClassificationMax(top)
-            lyr.setRenderer(rend)
-        self._add(layer, style)
+    def style_depth(self, layer_id, ranges):
+        layer = self.project_layer(layer_id)
+        if layer is None:
+            return
+        depth_renderer(layer, ranges)
+        layer.triggerRepaint()
+        view = getattr(self.iface, "layerTreeView", None)
+        if view is not None and view() is not None:
+            view().refreshLayerSymbology(layer.id())
 
     # ------------------------------------------------ drawn outlines
     def saved_area(self):
@@ -470,15 +490,24 @@ class SurfaceDesignerDock(QDockWidget):
                                          plugin_version()))
 
     def toggle_help(self):
-        show = self.help.isHidden()
+        show = self.side.isHidden()
         QSettings().setValue(SCOPE + "/help", "yes" if show else "no")
-        self.help.setVisible(show)
+        self.side.setVisible(show)
         self.fit_width()
+
+    def save_log(self):
+        out = self.ask_save("Save log", "surface_designer_log.txt",
+                            "Text (*.txt)")
+        if out:
+            with open(out, "w", encoding="utf-8") as f:
+                f.write(self.log_box.toPlainText() + "\n")
+            self.log("Saved log to " + out)
 
     def fit_width(self):
         """Make the panel wide enough for what it shows."""
-        wide = not self.help.isHidden()
-        self.help_btn.setText("Hide help" if wide else "Show help")
+        wide = not self.side.isHidden()
+        self.help_btn.setText("Hide help and log" if wide
+                              else "Show help and log")
         width = 680 if wide else 350
         if self.isFloating():
             self.resize(width, self.height())
@@ -486,7 +515,32 @@ class SurfaceDesignerDock(QDockWidget):
             self.iface.mainWindow().resizeDocks(
                 [self], [width], Qt.Orientation.Horizontal)
         if wide:
-            self.split.setSizes([width - 350, 350])
+            self.split.setSizes([350, width - 350])
+
+
+def depth_renderer(layer, ranges):
+    """One colour per depth range; depths outside every range are clear."""
+    item = QgsColorRampShader.ColorRampItem
+    clear = QColor(0, 0, 0, 0)
+    items, last = [], None
+    for low, high, colour in sorted(ranges):
+        if last is None or low > last + 1e-9:
+            items.append(item(low - 1e-6, clear, ""))
+        items.append(item(high, QColor(colour), "{} {:.2f} to {:.2f} m".format(
+            "Cut" if high <= 0 else "Fill" if low >= 0 else "Cut/fill",
+            abs(high) if high <= 0 else low, abs(low) if high <= 0 else high)))
+        last = high
+    ramp = QgsColorRampShader()
+    ramp.setColorRampType(QgsColorRampShader.Type.Discrete)
+    ramp.setColorRampItemList(items)
+    ramp.setClip(True)
+    shader = QgsRasterShader()
+    shader.setRasterShaderFunction(ramp)
+    rend = QgsSingleBandPseudoColorRenderer(layer.dataProvider(), 1, shader)
+    if ranges:
+        rend.setClassificationMin(min(r[0] for r in ranges))
+        rend.setClassificationMax(max(r[1] for r in ranges))
+    layer.setRenderer(rend)
 
 
 def _style_tin(layer):
