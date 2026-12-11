@@ -44,10 +44,10 @@ def ramp_colours(ramp, ranges):
     for low, high in ranges:
         if (low, high) in cut:
             n = len(cut) - 1
-            t = 0.33 * cut.index((low, high)) / n if n else 0.0
+            t = 0.25 * cut.index((low, high)) / n if n else 0.0
         elif (low, high) in full:
             n = len(full) - 1
-            t = 0.67 + 0.33 * full.index((low, high)) / n if n else 1.0
+            t = 0.75 + 0.25 * full.index((low, high)) / n if n else 1.0
         else:
             t = 0.5
         out.append(ramp.color(t).name())

@@ -63,9 +63,20 @@ class EarthworksTab(QWidget):
         self.text = QLabel("No result yet.")
         self.text.setWordWrap(True)
         lay.addWidget(self.text)
+        row = QHBoxLayout()
         self.save_btn = button("Save CSV", self.save_csv)
-        self.save_btn.setEnabled(False)
-        lay.addWidget(self.save_btn)
+        self.print_btn = button(
+            "Print to PDF", self.print_pdf,
+            tip="A3 page: map with the depth map, volumes, depth ranges, "
+                "legend, scale bar and north arrow")
+        self.layout_btn = button(
+            "Open in layout", self.open_layout,
+            tip="The same page in the QGIS layout designer, to change and "
+                "print it")
+        for b in (self.save_btn, self.print_btn, self.layout_btn):
+            b.setEnabled(False)
+            row.addWidget(b)
+        lay.addLayout(row)
         root.addWidget(box)
         box = group("Depth ranges (cut -, fill +)", "ranges")
         lay = QVBoxLayout(box)
@@ -96,7 +107,7 @@ class EarthworksTab(QWidget):
             self.mode.setCurrentIndex(self.mode.findData("draw"))
         self._options()
         self.text.setText("No result yet.")
-        self.save_btn.setEnabled(False)
+        self._results(False)
 
     def refresh(self):
         names = self.dock.surface_names()
@@ -156,7 +167,7 @@ class EarthworksTab(QWidget):
                 self.base.currentData() == self.design.currentData()):
             raise core.TinError("Choose two different surfaces.")
         self.result = None
-        self.save_btn.setEnabled(False)
+        self._results(False)
         self.text.setText("No result yet.")
         base = core.Model(self.dock.path, tuple(self.base.currentData()))
         design = core.Model(self.dock.path, tuple(self.design.currentData()))
@@ -175,7 +186,7 @@ class EarthworksTab(QWidget):
             "<tr><td>{}&nbsp;&nbsp;</td><td align='right'><b>{:,.{}f}</b> "
             "{}</td></tr>".format(lb, v, 2 if u == "m" else 1, u)
             for lb, v, u in core.earthworks_rows(res)) + "</table>")
-        self.save_btn.setEnabled(True)
+        self._results(True)
         self.dock.log("{} to {}: cut {:,.1f} m³, fill {:,.1f} m³".format(
             base.name, design.name, res["cut_volume"], res["fill_volume"]))
         if res.get("missing_area", 0) > 0.01 * res["total_area"]:
@@ -201,6 +212,67 @@ class EarthworksTab(QWidget):
             if not os.path.exists(path):
                 return path
             n += 1
+
+    def _results(self, on):
+        for b in (self.save_btn, self.print_btn, self.layout_btn):
+            b.setEnabled(on)
+
+    def _layout(self):
+        """Build the printout layout from the last result."""
+        from .. import layout as printout
+        depth = self.dock.project_layer(self.depth_layer)
+        if self.result is None or depth is None:
+            raise core.TinError("Tick Add cut/fill depth map and calculate "
+                                "earthworks first.")
+        canvas = self.dock.iface.mapCanvas()
+        crs = self.dock.canvas_crs()
+        outline = None
+        if self.mode.currentData() == "draw" and self.drawn is not None:
+            # made first: it replaces the one from a previous print
+            outline = self.dock.boundary_layer(*self.drawn)
+        layers = [depth] + [v for v in canvas.layers()
+                            if v.id() != depth.id()
+                            and not v.customProperty("qct_boundary")]
+        extent, source = depth.extent(), depth.crs()
+        if outline is not None:
+            layers.insert(0, outline)
+            extent, source = outline.extent(), outline.crs()
+        elif self.mode.currentData() == "layer":
+            area = self.dock.project_layer(self.area.currentData())
+            if area is not None:
+                if area not in layers:
+                    layers.insert(1, area)
+                extent, source = area.extent(), area.crs()
+        extent = self.dock.to_crs_box(extent, source, crs)
+        res = self.result
+        name = "Earthworks {} to {}".format(res["base"], res["design"])
+        return printout.make_layout(
+            name, "Earthworks: {} to {}".format(res["base"], res["design"]),
+            depth, layers, crs, extent, core.earthworks_rows(res), res,
+            self.ranges.rows(), [r[2] for r in self.ranges.ranges],
+            os.path.basename(self.dock.path))
+
+    def print_pdf(self):
+        out = self.dock.ask_save("Print earthworks", "earthworks.pdf",
+                                 "PDF (*.pdf)")
+        if not out:
+            return
+
+        def job(_):
+            from .. import layout as printout
+            printout.export_pdf(self._layout(), out)
+            self.dock.log("Saved " + out)
+        self.dock.run("Print to PDF", job)
+
+    def open_layout(self):
+        def job(_):
+            made = self._layout()
+            opener = getattr(self.dock.iface, "openLayoutDesigner", None)
+            if opener is not None:
+                opener(made)
+            self.dock.log("Layout '{}' is in the project's layouts.".format(
+                made.name()))
+        self.dock.run("Open in layout", job)
 
     def save_csv(self):
         out = self.dock.ask_save("Save earthworks", "earthworks.csv",

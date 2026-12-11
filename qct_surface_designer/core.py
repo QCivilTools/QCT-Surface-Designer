@@ -632,6 +632,21 @@ def outline_features(xyz, tri):
     yield geom, [len(polys), round(geom.area(), 3), round(geom.length(), 3)]
 
 
+def feature_line_rows(parts, name, method, surface):
+    """parts: [(closed, [(x, y, z), ...])] -> rows for write_layer."""
+    from . import geometry_lines
+    for closed, part in parts:
+        s = geometry_lines.part_stats(part)
+        pts = ", ".join("{:.4f} {:.4f} {:.4f}".format(x, y, z)
+                        for x, y, z in part)
+        yield (QgsGeometry.fromWkt("LineStringZ (" + pts + ")"),
+               [name, method, surface, 1 if closed else 0,
+                round(s["len_2d"], 3), round(s["len_3d"], 3),
+                round(s["z_start"], 3), round(s["z_end"], 3),
+                round(s["z_min"], 3), round(s["z_max"], 3),
+                s["n_vertices"]])
+
+
 def in_box(xyz, tri, box):
     """Triangles whose centre is inside box, and the corners they use."""
     if box is None:
@@ -666,6 +681,11 @@ LAYOUTS = {
         ("z1", "real"), ("z2", "real"), ("z3", "real"), ("avg_z", "real"),
         ("slope_pct", "real"), ("aspect_deg", "real"), ("area_m2", "real")]),
     "points": ("PointZ", [("point", "int"), ("z", "real")]),
+    "feature lines": ("LineStringZ", [
+        ("name", "text"), ("method", "text"), ("surface", "text"),
+        ("closed", "int"), ("len_2d", "real"), ("len_3d", "real"),
+        ("z_start", "real"), ("z_end", "real"), ("z_min", "real"),
+        ("z_max", "real"), ("vertices", "int")]),
     "outline": ("MultiPolygon", [("parts", "int"), ("area_m2", "real"),
                                  ("perimeter_m", "real")]),
     "contours": ("LineStringZ", [("level", "real"), ("type", "text")]),
@@ -675,13 +695,15 @@ LAYOUTS = {
 }
 
 
-def write_layer(path, name, what, crs, rows, progress=None):
+def write_layer(path, name, what, crs, rows, progress=None, append=False):
     """Write or refill a layer in the design file; returns its name.
 
     An existing layer is emptied and refilled rather than replaced, so
-    it can stay open in QGIS and keep its styling.
+    it can stay open in QGIS and keep its styling. With append, new
+    features are added to it instead. An empty name gives a layer
+    called just what (shared by all surfaces).
     """
-    table = "{} {}".format(name, what)
+    table = "{} {}".format(name, what) if name else what
     wkb, columns = LAYOUTS[what]
     fields = QgsFields()
     for col, kind in columns:
@@ -709,7 +731,7 @@ def write_layer(path, name, what, crs, rows, progress=None):
         raise TinError("Stop editing layer '{}' first.".format(
             layer.name()))
     prov = layer.dataProvider()
-    if not layer.isValid() or not prov.truncate():
+    if not layer.isValid() or not (append or prov.truncate()):
         raise TinError("Cannot update layer '{}'.".format(table))
     index = [prov.fieldNameIndex(c) for c, _ in columns]
     batch = []
@@ -806,7 +828,7 @@ def old_meshes(design, stem, keep):
 
 
 def has_layer(path, name, what):
-    return _has_table(path, "{} {}".format(name, what))
+    return _has_table(path, "{} {}".format(name, what) if name else what)
 
 
 def _has_table(path, table):

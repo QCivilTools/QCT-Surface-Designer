@@ -2,17 +2,6 @@
 from qgis.PyQt.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 PLANNED = {
-    "analysis": ("Surface analysis", [
-        "Level, slope and aspect at a point clicked on the map",
-        "Alignment and profile: long section of one or more surfaces "
-        "along a line, with chainage, plot and CSV",
-        "Slope and aspect maps by range",
-        "Checks: thin or flat triangles, spikes and pits"]),
-    "features": ("Feature lines (3D lines)", [
-        "Extract grade breaks from a surface as 3D lines",
-        "Pick a string of triangle edges",
-        "Drape lines and points on a surface",
-        "Edit levels and grades, offset lines"]),
     "grading": ("Grading", [
         "Pads, flat or on a grade",
         "Grade from a feature line to a surface, a level, a distance or a "

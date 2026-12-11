@@ -7,7 +7,8 @@ import traceback
 
 from qgis.core import (Qgis, QgsColorRampShader,
                        QgsCoordinateReferenceSystem,
-                       QgsCoordinateTransform, QgsFillSymbol, QgsGeometry,
+                       QgsCoordinateTransform, QgsFeature, QgsFillSymbol,
+                       QgsGeometry,
                        QgsLineSymbol,
                        QgsMarkerSymbol, QgsMeshDatasetIndex, QgsMeshLayer,
                        QgsMessageLog,
@@ -26,9 +27,11 @@ from qgis.PyQt.QtWidgets import (QApplication, QDockWidget,
                                  QVBoxLayout, QWidget)
 
 from . import core, help_text
-from .maptool import PolygonTool, outline
+from .maptool import LineTool, PickTool, PolygonTool, outline
 from .tabs.earthworks_tab import EarthworksTab
+from .tabs.analysis_tab import AnalysisTab
 from .tabs.exchange_tab import ExchangeTab
+from .tabs.features_tab import FeaturesTab
 from .tabs.planned_tab import PlannedTab
 from .tabs.surface_tab import SurfaceTab
 from .tabs.widgets import button, combo, fill, group
@@ -92,6 +95,8 @@ class SurfaceDesignerDock(QDockWidget):
         self.surface_tab = SurfaceTab(self)
         self.earthworks_tab = EarthworksTab(self)
         self.exchange_tab = ExchangeTab(self)
+        self.analysis_tab = AnalysisTab(self)
+        self.features_tab = FeaturesTab(self)
         # the Definition tab's own surface: choose, add, delete
         box = group("Surface", "surface")
         row = QHBoxLayout(box)
@@ -107,8 +112,8 @@ class SurfaceDesignerDock(QDockWidget):
         self.surface_tab.layout().insertWidget(0, box)
         self.all_tabs = [
             (self.surface_tab, "Definition"),
-            (PlannedTab("analysis"), "Analysis"),
-            (PlannedTab("features"), "Feature Lines"),
+            (self.analysis_tab, "Analysis"),
+            (self.features_tab, "Feature Lines"),
             (PlannedTab("grading"), "Grading"),
             (self.earthworks_tab, "Earthworks"),
             (PlannedTab("edits"), "Edits"),
@@ -188,6 +193,13 @@ class SurfaceDesignerDock(QDockWidget):
         for band in self.bands:
             canvas.scene().removeItem(band)
         self.bands = []
+        self.analysis_tab.clear_map()
+        self.features_tab.clear_map()
+        if self.analysis_tab.window is not None:
+            self.analysis_tab.window.close()
+        if self.features_tab.editor is not None:
+            self.features_tab.editor.history = []
+            self.features_tab.editor.close()
         self.ready = False
 
     # ------------------------------------------------- messages and jobs
@@ -260,6 +272,7 @@ class SurfaceDesignerDock(QDockWidget):
         self.path = path
         self.surface, self.definition = "", None
         self.earthworks_tab.reset()
+        self.analysis_tab.reset()
         self.file_label.setText(os.path.basename(path) or "No design file")
         self.file_label.setToolTip(path)
         names = self.surface_names()
@@ -384,6 +397,37 @@ class SurfaceDesignerDock(QDockWidget):
         self.log("Left click: corner. Right click: finish. Backspace: "
                  "undo. Esc: cancel.")
 
+    def use_tool(self, tool, message):
+        """Make tool the map tool; the previous one comes back after."""
+        canvas = self.iface.mapCanvas()
+        if self.tool is not None:
+            self.tool.remove()
+        before = canvas.mapTool()
+        self.tool = tool
+        canvas.setMapTool(tool)
+        if before is not None and before is not tool:
+            tool.stopped.connect(lambda: QTimer.singleShot(
+                0, lambda: self._restore(before)))
+        self.log(message)
+
+    def draw_line(self, done, colour="#6A1B9A"):
+        """Let the user draw a polyline; done(points, crs) follows."""
+        tool = LineTool(self.iface.mapCanvas(), colour)
+        crs = self.canvas_crs()
+        tool.drawn.connect(lambda pts: done(pts, crs))
+        self.use_tool(tool, "Left click: point. Right click or Enter: "
+                            "finish. Backspace: undo. Esc: cancel.")
+
+    def pick(self, picked, undo, message=None):
+        """Pick points on the map; picked(point, crs) per click."""
+        tool = PickTool(self.iface.mapCanvas())
+        crs = self.canvas_crs()
+        tool.picked.connect(lambda p: picked(p, crs))
+        tool.undo.connect(undo)
+        self.use_tool(tool, message or "Left click a TIN edge to pick its "
+                      "string. Right click: undo. Esc: stop.")
+        return tool
+
     def _restore(self, tool):
         canvas = self.iface.mapCanvas()
         if canvas.mapTool() is None:
@@ -430,7 +474,7 @@ class SurfaceDesignerDock(QDockWidget):
 
     def show_layer(self, name, what):
         """Add a design file layer to the map if it is not there yet."""
-        table = "{} {}".format(name, what)
+        table = "{} {}".format(name, what) if name else what
         uri = core.layer_uri(self.path, table)
         if not self.in_project(uri):
             self._add(QgsVectorLayer(uri, table, "ogr"), STYLES[what])
@@ -517,14 +561,22 @@ class SurfaceDesignerDock(QDockWidget):
         if ew.drawn is not None and ew.mode.currentData() == "draw":
             self.bands.append(outline(canvas, *ew.drawn, "area"))
 
+    def _tab_maps(self):
+        """Lines the Analysis and Feature Lines tabs keep on the map."""
+        if self.ready:
+            self.analysis_tab._show_map()
+            self.features_tab._show()
+
     def showEvent(self, event):
         super().showEvent(event)
         self.show_outlines()
+        self._tab_maps()
 
     def hideEvent(self, event):
         self.save_place()
         super().hideEvent(event)
         self.show_outlines()
+        self._tab_maps()
 
     # ---------------------------------------------------------- help
     def _help_page(self, *_):
@@ -600,6 +652,28 @@ class SurfaceDesignerDock(QDockWidget):
             settings.setValue(SCOPE + "/geometry", self.saveGeometry())
         else:
             settings.setValue(SCOPE + "/width", self.width())
+
+    def to_crs_box(self, box, source, target):
+        if source == target:
+            return box
+        return QgsCoordinateTransform(
+            source, target, QgsProject.instance()).transformBoundingBox(box)
+
+    def boundary_layer(self, geom, crs):
+        """The drawn earthworks boundary as a layer, for printing."""
+        project = QgsProject.instance()
+        for layer in list(project.mapLayers().values()):
+            if layer.customProperty("qct_boundary"):
+                project.removeMapLayer(layer.id())
+        layer = QgsVectorLayer("Polygon", "Earthworks boundary", "memory")
+        layer.setCrs(crs)
+        feat = QgsFeature()
+        feat.setGeometry(geom)
+        layer.dataProvider().addFeatures([feat])
+        layer.updateExtents()
+        layer.setCustomProperty("qct_boundary", True)
+        self._add(layer, _style_outline)
+        return layer
 
     def view_box(self, crs):
         """The map view as a rectangle in crs."""
@@ -708,6 +782,12 @@ def _style_outline(layer):
         "outline_width": "0.6"})))
 
 
-STYLES = {"contours": _style_contours, "conflicts": _style_conflicts,
+def _style_feature_lines(layer):
+    layer.setRenderer(QgsSingleSymbolRenderer(QgsLineSymbol.createSimple({
+        "color": "191,54,12", "width": "0.8"})))
+
+
+STYLES = {"feature lines": _style_feature_lines,
+          "contours": _style_contours, "conflicts": _style_conflicts,
           "triangles": _style_triangles, "points": _style_points,
           "outline": _style_outline}

@@ -180,6 +180,16 @@ From depth but not its To depth, except for the deepest fill range. Depths
 outside every range are clear on the map and shown under the table.</p>
 <p><b>Save CSV</b> includes the table.</p>
 
+<h3>Printing</h3>
+<p><b>Print to PDF</b> makes an A3 page: the map with the depth map and the
+boundary, the volume table, the depth range table, the legend, a scale bar
+and a north arrow. The map shows the layers that are on in QGIS, zoomed to
+the boundary (or the depth map).</p>
+<p><b>Open in layout</b> opens the same page in the QGIS layout designer,
+to move items, add a title block or print. The layout is kept in the
+project's layouts and replaced the next time you print the same
+surfaces.</p>
+
 <h3>Method</h3>
 <p><b>Grid method.</b> The area is divided into square cells.</p>
 <ol>
@@ -212,6 +222,122 @@ DEM pixel size first.</p>
 <p>The part of the boundary where one of the surfaces is missing. It is not
 counted in the volumes.</p>
 """
+
+ANALYSIS = """
+<h2>Analysis</h2>
+<p>Long sections and cross sections of surfaces and DEMs along an
+alignment.</p>
+
+<h3>How to use</h3>
+<ol>
+<li><b>Alignment</b>: <b>Draw on map</b> (left click each point, right
+click to finish) or <b>From layer</b>: a line layer with one line, or tick
+<b>Selected feature</b> and select the line in QGIS.</li>
+<li>Set the <b>Start chainage</b>, and tick <b>Reverse direction</b> to run
+the other way. The alignment shows purple on the map, with a bar at its
+start.</li>
+<li>Tick the <b>Surfaces</b> to compare: design surfaces and DEM layers.
+Each gets the colour shown beside it.</li>
+<li><b>Long section</b> or <b>Cross sections</b>. The results open in the
+<b>Sections</b> window, which you can move, resize or maximise.</li>
+</ol>
+
+<h3>Sections window</h3>
+<ul>
+<li><b>Long section</b>: levels against chainage. Move the mouse over it to
+read every level; a red cross shows the place on the map.</li>
+<li><b>Cross sections</b>: choose a chainage in the list; that section
+shows red on the map. Offsets are negative to the left. Tick <b>1:1
+scale</b> for true shape.</li>
+<li><b>Table</b>: chainage, easting, northing and each level, at the
+interval you set.</li>
+<li>Mouse wheel zooms (Ctrl + wheel: along the chainage only), drag pans,
+double click fits.</li>
+<li><b>Save CSV</b>, <b>Save image</b> (PNG of the plot shown), <b>Save
+PDF</b> (A3: the long section, then six cross sections a page) and <b>Save
+DXF</b> (lines in metres, levels times the vertical scale; cross sections
+in columns).</li>
+</ul>
+
+<h3>Method</h3>
+<p>A section of a TIN surface is exact: it has a level at every triangle
+edge the line crosses, plus the alignment points, and the surface is
+straight between them. <b>Sample every</b> adds points at that spacing. A
+DEM is read every half pixel (or at your spacing) using the same triangles
+between pixel centres as the Earthworks tab, so a DEM and an exact surface
+made from it give the same section. Gaps show where a surface has no
+data.</p>
+<p>The first ticked surface sets the coordinate system; the others must use
+the same one.</p>
+"""
+
+FEATURES = """
+<h2>Feature Lines</h2>
+<p>3D lines from a surface: strings along triangle edges (kerbs, lips,
+crowns, batter tops and toes) and lines draped onto the surface.</p>
+<p>All new lines go into one <i>feature lines</i> layer in the design file,
+with the <b>Name</b> you set, how they were made, the surface, lengths and
+levels. Edit or delete them there like any QGIS layer.</p>
+
+<h3>Strings on the surface</h3>
+<ul>
+<li><b>Pick on map</b>: press <b>Pick</b>, then click near a triangle edge.
+The string is followed both ways as long as the next edge turns less than
+<b>Max turn between edges</b> and has a similar grade break. Picked strings
+show green. Right click or <b>Undo</b> removes the last one. <b>Save
+picked</b> writes them.</li>
+<li><b>All grade breaks</b>: every string where the slope changes across
+the edges by at least <b>Min grade break</b>, longer than <b>Min
+length</b>. Tick <b>Include outer edge and holes</b> for the surface
+boundary too.</li>
+</ul>
+
+<h3>Create feature lines</h3>
+<ul>
+<li><b>Lines</b>: <b>From layer</b>, a line layer or a polygon layer (each
+outline and hole becomes a closed line), all or selected features; or
+<b>Draw on map</b> (drawn lines show orange until created).</li>
+<li><b>Levels</b>: <b>From the surface</b> drapes each line: it gets a
+vertex at every triangle edge it crosses, so it follows the surface
+exactly, and parts off the surface are left out. <b>Fixed level</b> gives
+every vertex the level you set.</li>
+<li><b>Extra point every</b> adds vertices at that spacing.</li>
+</ul>
+
+<h3>Edit feature line</h3>
+<ol>
+<li><b>Select line on map</b>, then click a feature line. It opens in the
+<b>Feature line editor</b>, a window you can move and resize. Its vertices
+show on the map; selected ones are red.</li>
+<li>The table lists each vertex with chainage, level, grade ahead and
+length ahead. Double click a <b>Level</b> to change it, or a <b>Grade
+ahead</b> to change the level of the next vertex. The profile below
+updates.</li>
+<li>Select rows for the tools (with none selected they work on every
+vertex):
+<ul>
+<li><b>Raise / lower</b> by the value beside it.</li>
+<li><b>Set level</b> to the value beside it.</li>
+<li><b>Grade between</b>: a straight grade from the first to the last
+selected vertex.</li>
+<li><b>From surface</b>: levels from the surface chosen in this tab.</li>
+<li><b>Insert points</b> every so many metres, on the grade between
+vertices.</li>
+<li><b>Weed points</b>: remove vertices that are on a straight line and on
+grade within the height beside it.</li>
+<li><b>Reverse</b> the direction. <b>Undo</b> steps back.</li>
+</ul></li>
+<li><b>Save to layer</b> writes the line, with its lengths and levels.</li>
+</ol>
+<p>To move, add or delete vertices in plan, use the QGIS vertex tool on the
+<i>feature lines</i> layer, save, then check the levels in the editor.</p>
+
+<h3>Drop points on grade</h3>
+<p>Leaves out points that lie on the straight grade between their
+neighbours within this height, for lighter lines. Bends in plan are always
+kept.</p>
+"""
+
 
 EXCHANGE = """
 <h2>Exchange</h2>
@@ -259,7 +385,7 @@ def _planned(key):
         title, "".join("<li>{}</li>".format(i) for i in items))
 
 
-PAGES = (DEFINITION, "analysis", "features", "grading", EARTHWORKS, "edits",
+PAGES = (DEFINITION, ANALYSIS, FEATURES, "grading", EARTHWORKS, "edits",
          EXCHANGE)
 
 

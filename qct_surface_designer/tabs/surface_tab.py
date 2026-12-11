@@ -93,7 +93,12 @@ class SurfaceTab(QWidget):
         self.draw.setVisible(kind in ("outer", "hide"))
         self._options()
         definition = self.dock.definition
-        self.setEnabled(definition is not None)
+        # the Surface group (choose / New) stays usable with no surface
+        lay = self.layout()
+        for i in range(lay.count()):
+            w = lay.itemAt(i).widget()
+            if w is not None and w.objectName() != "qct_sd_surface":
+                w.setEnabled(definition is not None)
         row = self.sources.currentRow()
         self.sources.clear()
         if definition is None:
