@@ -369,6 +369,69 @@ def read_raster(layer, crs, box=None, limit=MAX_CELLS, hint=""):
             "DEM '{}' has {:,} pixels here and the limit is {:,}. Use a "
             "smaller boundary{}.".format(layer.name(), w * h, limit, hint))
     x0, y1 = ext.xMinimum() + c0 * dx, ext.yMaximum() - r0 * dy
+    arr = _read_gdal(layer, c0, r0, w, h)
+    if arr is None:
+        arr = _read_provider(layer, x0, y1, dx, dy, w, h)
+    arr[np.abs(arr) > 1e6] = np.nan
+    return arr, x0, y1, dx, dy
+
+
+def _dem_path(layer):
+    try:
+        from qgis.core import QgsProviderRegistry
+        parts = QgsProviderRegistry.instance().decodeUri("gdal",
+                                                         layer.source())
+        return parts.get("path") or layer.source()
+    except (AttributeError, TypeError):
+        return layer.source()
+
+
+def _read_gdal(layer, c0, r0, w, h):
+    """Pixels straight from the file, or None if GDAL cannot do it."""
+    try:
+        return _gdal_window(layer, c0, r0, w, h)
+    except RuntimeError:        # GDAL errors raised as exceptions
+        return None
+
+
+def _gdal_window(layer, c0, r0, w, h):
+    ds = gdal.OpenEx(_dem_path(layer), gdal.OF_RASTER | gdal.OF_READONLY)
+    if ds is None:
+        return None
+    gt = ds.GetGeoTransform()
+    ext = layer.extent()
+    same = (ds.RasterXSize == layer.width()
+            and ds.RasterYSize == layer.height()
+            and abs(gt[2]) < 1e-12 and abs(gt[4]) < 1e-12
+            and abs(gt[0] - ext.xMinimum()) < abs(gt[1]) * 1e-3
+            and abs(gt[3] - ext.yMaximum()) < abs(gt[5]) * 1e-3)
+    if not same:
+        return None
+    band = ds.GetRasterBand(1)
+    arr = np.full((h, w), np.nan)
+    for s in range(0, h, 1024):
+        n = min(1024, h - s)
+        data = band.ReadAsArray(c0, r0 + s, w, n)
+        if data is None:
+            return None
+        data = data.astype(float)
+        nd = band.GetNoDataValue()
+        if nd is not None:
+            data[np.isclose(data, nd, rtol=1e-6, atol=0) | (data == nd)] = \
+                np.nan
+        mask = band.GetMaskFlags()
+        if not mask & gdal.GMF_ALL_VALID and not mask & gdal.GMF_NODATA:
+            valid = band.GetMaskBand().ReadAsArray(c0, r0 + s, w, n)
+            if valid is not None:
+                data[valid == 0] = np.nan
+        data = data * (band.GetScale() or 1.0) + (band.GetOffset() or 0.0)
+        arr[s:s + n] = data
+    return arr
+
+
+def _read_provider(layer, x0, y1, dx, dy, w, h):
+    """Pixels through the QGIS data provider (when GDAL cannot open the
+    file directly)."""
     arr = np.full((h, w), np.nan)
     prov = layer.dataProvider()
     kinds = {1: "u1", 2: "u2", 3: "i2", 4: "u4", 5: "i4", 6: "f4", 7: "f8"}
@@ -377,7 +440,15 @@ def read_raster(layer, crs, box=None, limit=MAX_CELLS, hint=""):
         rect = QgsRectangle(x0, y1 - (s + n) * dy, x0 + w * dx, y1 - s * dy)
         block = prov.block(1, rect, w, n)
         if not block.isValid():
-            raise TinError("Cannot read DEM '{}'.".format(layer.name()))
+            # (the provider's own error() is not called: it can crash QGIS)
+            detail = gdal.GetLastErrorMsg()
+            raise TinError(
+                "Cannot read DEM '{}' ({}, {:,} x {:,} pixels, file {}). {}"
+                "Check the file opens in QGIS, or save a copy as GeoTIFF "
+                "(right click the layer, Export, Save As).".format(
+                    layer.name(), prov.name(), layer.width(),
+                    layer.height(), _dem_path(layer),
+                    "GDAL: " + detail + ". " if detail else ""))
         code = block.dataType()
         code = kinds.get(getattr(code, "value", code))
         if code is None:
@@ -388,9 +459,8 @@ def read_raster(layer, crs, box=None, limit=MAX_CELLS, hint=""):
         if block.hasNoDataValue():
             nd = block.noDataValue()
             data[np.isclose(data, nd, rtol=1e-6, atol=0)] = np.nan
-        data[np.abs(data) > 1e6] = np.nan
         arr[s:s + n] = data
-    return arr, x0, y1, dx, dy
+    return arr
 
 
 class DemPart:

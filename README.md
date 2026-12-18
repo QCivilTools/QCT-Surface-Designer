@@ -3,7 +3,7 @@
 QGIS plugin for TIN surfaces and earthworks. Part of the [QCivilTools](https://github.com/QCivilTools) suite.
 Runs on QGIS 3.16 to 4.x and needs scipy, which the standard QGIS installers for Windows include.
 
-Current build: **1.0.6 (test version)**
+Current build: **1.0.7 (test version)**
 
 ## Features
 Seven tabs, each a separate tool that chooses its own surfaces:
@@ -36,7 +36,7 @@ remembers. Help and a Log of every message sit beside the tools, or below them
 when the panel is narrow. The panel can float as its own window.
 
 ## Install
-Download `QCT-Surface-Designer-1_0_6.zip`, then in QGIS choose
+Download `QCT-Surface-Designer-1_0_7.zip`, then in QGIS choose
 **Plugins > Manage and Install Plugins > Install from ZIP**.
 Open the plugin from **QCivilTools > Surface Designer**.
 
