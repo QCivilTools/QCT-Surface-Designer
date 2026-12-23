@@ -32,25 +32,35 @@ def default_ramp():
     return ramp
 
 
-def ramp_colours(ramp, ranges):
-    """Cut ranges take the first half of the ramp, deepest first; fill
-    ranges the second half, so a red-blue ramp gives red cut, blue fill.
-    The middle of the ramp (often white) is left out so that shallow
-    ranges still show on the map.
+def ramp_colours(ramp, ranges, use="whole"):
+    """Colours for the ranges from the ramp.
+
+    whole: every range in depth order spreads over the whole ramp, deepest
+           cut at the start, highest fill at the end.
+    split: cut ranges spread over the first half (deepest cut at the
+           start), fill ranges over the second half (highest fill at the
+           end), each spread over its whole half.
     """
-    cut = [r for r in ranges if r[1] <= 0]
-    full = [r for r in ranges if r[0] >= 0]
-    out = []
-    for low, high in ranges:
-        if (low, high) in cut:
-            n = len(cut) - 1
-            t = 0.25 * cut.index((low, high)) / n if n else 0.0
-        elif (low, high) in full:
-            n = len(full) - 1
-            t = 0.75 + 0.25 * full.index((low, high)) / n if n else 1.0
-        else:
-            t = 0.5
-        out.append(ramp.color(t).name())
+    order = sorted(range(len(ranges)), key=lambda i: ranges[i][0])
+    out = [None] * len(ranges)
+    if use != "split":
+        n = len(order) - 1
+        for k, i in enumerate(order):
+            out[i] = ramp.color(k / n if n else 1.0).name()
+        return out
+    cut = [i for i in order if ranges[i][1] <= 0]
+    full = [i for i in order if ranges[i][0] >= 0]
+    both = [i for i in order if i not in cut and i not in full]
+    for group_, t0, t1 in ((cut, 0.0, 0.45), (full, 0.55, 1.0)):
+        n = len(group_) - 1
+        for k, i in enumerate(group_):
+            if n:
+                t = t0 + (t1 - t0) * k / n
+            else:               # a single range: the end of its half
+                t = t1 if t0 > 0 else t0
+            out[i] = ramp.color(t).name()
+    for i in both:
+        out[i] = ramp.color(0.5).name()
     return out
 
 
@@ -85,10 +95,21 @@ class RangeTable(QWidget):
         form.addRow(self.value_label, row)
         self.ramp = QgsColorRampButton()
         self.ramp.setColorRamp(default_ramp())
-        self.ramp.setToolTip("Cut uses the first half of the ramp, fill the "
-                             "second half")
+        self.ramp.setToolTip("Colour ramp for the ranges")
         self.ramp.colorRampChanged.connect(self.recolour)
-        form.addRow("Colours", self.ramp)
+        self.use = combo()
+        fill(self.use, [("Whole ramp, deepest cut to highest fill", "whole"),
+                        ("Cut in first half, fill in second half", "split")])
+        self.use.setToolTip("Whole ramp uses every colour of the ramp. "
+                            "Split keeps cut and fill apart, e.g. red cut "
+                            "and blue fill with a red-blue ramp.")
+        use = QgsProject.instance().readEntry(SCOPE, "ramp_use", "whole")[0]
+        self.use.setCurrentIndex(max(self.use.findData(use), 0))
+        self.use.currentIndexChanged.connect(lambda _: self.recolour())
+        row = QHBoxLayout()
+        row.addWidget(self.ramp, 1)
+        row.addWidget(self.use, 1)
+        form.addRow("Colours", row)
         root.addLayout(form)
         row = QHBoxLayout()
         row.addWidget(button("Create ranges", self.create,
@@ -139,14 +160,18 @@ class RangeTable(QWidget):
         value = self.count.value() if by_count else self.interval.value()
         ranges = engine.make_ranges(low, high, self.method.currentData(),
                                     value)
-        colours = ramp_colours(self.ramp.colorRamp(), ranges)
+        colours = ramp_colours(self.ramp.colorRamp(), ranges,
+                               self.use.currentData())
         self.ranges = [[a, b, c] for (a, b), c in zip(ranges, colours)]
         self.update_table()
         self.changed.emit()
 
     def recolour(self):
+        QgsProject.instance().writeEntry(SCOPE, "ramp_use",
+                                         self.use.currentData())
         cols = ramp_colours(self.ramp.colorRamp(),
-                            [tuple(r[:2]) for r in self.ranges])
+                            [tuple(r[:2]) for r in self.ranges],
+                            self.use.currentData())
         for r, c in zip(self.ranges, cols):
             r[2] = c
         self.update_table()

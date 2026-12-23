@@ -5,7 +5,7 @@ import re
 from qgis.PyQt.QtWidgets import (QCheckBox, QFormLayout,
                                  QHBoxLayout, QLabel, QVBoxLayout, QWidget)
 
-from .. import core
+from .. import core, pdfinfo
 from .ranges import RangeTable
 from .widgets import button, combo, fill, group, number
 
@@ -76,6 +76,14 @@ class EarthworksTab(QWidget):
         for b in (self.save_btn, self.print_btn, self.layout_btn):
             b.setEnabled(False)
             row.addWidget(b)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Map scale"))
+        self.map_scale = pdfinfo.scale_combo()
+        row.addWidget(self.map_scale, 1)
+        row.addWidget(button("Project info...", self.project_info,
+                             tip="Project, client, job number and more, "
+                                 "printed in a title block on the PDFs"))
         lay.addLayout(row)
         root.addWidget(box)
         box = group("Depth ranges (cut -, fill +)", "ranges")
@@ -250,7 +258,11 @@ class EarthworksTab(QWidget):
             name, "Earthworks: {} to {}".format(res["base"], res["design"]),
             depth, layers, crs, extent, core.earthworks_rows(res), res,
             self.ranges.rows(), [r[2] for r in self.ranges.ranges],
-            os.path.basename(self.dock.path))
+            os.path.basename(self.dock.path),
+            self.map_scale.currentData(), pdfinfo.load_info())
+
+    def project_info(self):
+        pdfinfo.ProjectInfoDialog(self).exec()
 
     def print_pdf(self):
         out = self.dock.ask_save("Print earthworks", "earthworks.pdf",

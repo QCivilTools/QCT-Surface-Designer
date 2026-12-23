@@ -1062,7 +1062,7 @@ def earthworks_rows(res):
             ("Fill area", res["fill_area"], "m²"),
             ("Area compared", res["total_area"], "m²"),
             ("Deepest cut", res["max_cut"], "m"),
-            ("Deepest fill", res["max_fill"], "m")]
+            ("Highest fill", res["max_fill"], "m")]
     if "missing_area" in res:
         rows.append(("Area with no data", res["missing_area"], "m²"))
     return rows

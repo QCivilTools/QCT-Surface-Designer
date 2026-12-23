@@ -3,8 +3,8 @@ import math
 
 import numpy as np
 from qgis.PyQt.QtCore import QPointF, QRectF, Qt, pyqtSignal
-from qgis.PyQt.QtGui import (QColor, QFont, QImage, QPageLayout, QPageSize,
-                             QPainter, QPainterPath, QPdfWriter, QPen)
+from qgis.PyQt.QtGui import (QColor, QFont, QFontMetricsF, QImage, QPainter,
+                             QPainterPath, QPen)
 from qgis.PyQt.QtWidgets import (QCheckBox, QDialog, QDoubleSpinBox,
                                  QHBoxLayout, QHeaderView, QLabel,
                                  QListWidget, QSplitter, QTableWidget,
@@ -38,6 +38,7 @@ class Plot(QWidget):
         self.centre = False
         self.chainage = False
         self.view = [0.0, 1.0, 0.0, 1.0]    # drawn before any data too
+        self.fixed = None   # (h scale, v scale, units per mm) for printing
         self.hover = None
         self.drag = None
         self.setMouseTracking(True)
@@ -68,13 +69,23 @@ class Plot(QWidget):
         self.fit()
 
     # --------------------------------------------------------- drawing
-    def _frame(self, rect):
-        return QRectF(rect.left() + MARGIN[0], rect.top() + MARGIN[1],
-                      rect.width() - MARGIN[0] - MARGIN[2],
-                      rect.height() - MARGIN[1] - MARGIN[3])
+    def _frame(self, rect, scale=1.0):
+        m = [v * scale for v in MARGIN]
+        return QRectF(rect.left() + m[0], rect.top() + m[1],
+                      rect.width() - m[0] - m[2],
+                      rect.height() - m[1] - m[3])
 
     def _view(self, frame):
         x0, x1, y0, y1 = self.view
+        if self.fixed:          # print scales: metres per page millimetre
+            h, v, upm = self.fixed
+            e = self.extent()
+            span = frame.width() / upm * h / 1000.0
+            x0 = (e[0] + e[1] - span) / 2 if self.centre else e[0]
+            x1 = x0 + span
+            mid = (e[2] + e[3]) / 2
+            half = frame.height() / upm * v / 1000.0 / 2
+            return x0, x1, mid - half, mid + half
         if self.equal:          # 1:1 scale, centred on the levels
             per = (x1 - x0) / max(frame.width(), 1)
             mid = (y0 + y1) / 2
@@ -88,7 +99,7 @@ class Plot(QWidget):
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter,
                              "No section yet")
             return
-        frame = self._frame(rect)
+        frame = self._frame(rect, scale)
         x0, x1, y0, y1 = self._view(frame)
         sx = frame.width() / (x1 - x0)
         sy = frame.height() / max(y1 - y0, 1e-9)
@@ -101,8 +112,10 @@ class Plot(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(rect, QColor("white"))
         font = QFont(painter.font())
-        font.setPointSizeF(8)
+        font.setPixelSize(max(1, int(round(11 * scale))))
         painter.setFont(font)
+        fm = QFontMetricsF(font)
+        lh = fm.height() + 2 * scale        # one text line
         grid = QPen(QColor(225, 225, 225))
         grid.setCosmetic(True)
         dark = QPen(QColor(90, 90, 90))
@@ -116,7 +129,8 @@ class Plot(QWidget):
             painter.setPen(dark)
             text = (profile.chainage_text(v) if self.chainage
                     else "{:g}".format(round(v, 6)))
-            painter.drawText(QRectF(p.x() - 50, frame.bottom() + 3, 100, 16),
+            painter.drawText(QRectF(p.x() - 60 * scale, frame.bottom()
+                                    + 3 * scale, 120 * scale, lh),
                              Qt.AlignmentFlag.AlignHCenter, text)
             v += step
         step = nice_step(y1 - y0, 6)
@@ -126,15 +140,16 @@ class Plot(QWidget):
             painter.setPen(grid)
             painter.drawLine(p, QPointF(frame.right(), p.y()))
             painter.setPen(dark)
-            painter.drawText(QRectF(rect.left(), p.y() - 8, MARGIN[0] - 6,
-                                    16), Qt.AlignmentFlag.AlignRight
+            painter.drawText(QRectF(rect.left(), p.y() - lh / 2,
+                                    frame.left() - rect.left() - 6 * scale,
+                                    lh), Qt.AlignmentFlag.AlignRight
                              | Qt.AlignmentFlag.AlignVCenter,
                              "{:g}".format(round(v, 6)))
             v += step
         painter.setPen(dark)
         painter.drawRect(frame)
-        painter.drawText(QRectF(frame.left(), rect.bottom() - 18,
-                                frame.width(), 16),
+        painter.drawText(QRectF(frame.left(), frame.bottom() + 3 * scale
+                                + lh, frame.width(), lh),
                          Qt.AlignmentFlag.AlignHCenter, self.xlabel)
         if self.centre and x0 < 0 < x1:
             cl = QPen(QColor(120, 120, 120), 1, Qt.PenStyle.DashLine)
@@ -151,23 +166,39 @@ class Plot(QWidget):
                     path.lineTo(at(a, b))
                 painter.drawPath(path)
         painter.setClipping(False)
-        # legend and title
-        y = frame.top() + 4
+        # legend (sized to the longest name) and title
+        names = [s["name"] for s in self.series]
+        text_w = min(max(fm.horizontalAdvance(n) for n in names),
+                     frame.width() * 0.45)
+        sw = 22 * scale                     # line sample
+        box = QRectF(frame.right() - text_w - sw - 14 * scale,
+                     frame.top() + 4 * scale, text_w + sw + 10 * scale,
+                     lh * len(names) + 4 * scale)
+        painter.setPen(QPen(QColor(200, 200, 200), 0))
+        painter.setBrush(QColor(255, 255, 255, 235))
+        painter.drawRect(box)
+        y = box.top() + 2 * scale
         for s in self.series:
             painter.setPen(QPen(QColor(s["colour"]), 3 * scale))
-            painter.drawLine(QPointF(frame.right() - 150, y + 7),
-                             QPointF(frame.right() - 130, y + 7))
+            painter.drawLine(QPointF(box.left() + 4 * scale, y + lh / 2),
+                             QPointF(box.left() + sw, y + lh / 2))
             painter.setPen(dark)
-            painter.drawText(QRectF(frame.right() - 125, y, 120, 14),
-                             Qt.AlignmentFlag.AlignLeft, s["name"])
-            y += 15
+            painter.drawText(QRectF(box.left() + sw + 4 * scale, y, text_w,
+                                    lh), Qt.AlignmentFlag.AlignLeft
+                             | Qt.AlignmentFlag.AlignVCenter,
+                             fm.elidedText(s["name"],
+                                           Qt.TextElideMode.ElideRight,
+                                           text_w))
+            y += lh
         if self.title:
             bold = QFont(font)
             bold.setBold(True)
             painter.setFont(bold)
-            painter.drawText(QRectF(frame.left() + 6, frame.top() + 3,
-                                    frame.width() - 170, 16),
-                             Qt.AlignmentFlag.AlignLeft, self.title)
+            painter.drawText(QRectF(frame.left() + 6 * scale,
+                                    frame.top() + 3 * scale,
+                                    box.left() - frame.left() - 10 * scale,
+                                    lh), Qt.AlignmentFlag.AlignLeft
+                             | Qt.AlignmentFlag.AlignVCenter, self.title)
             painter.setFont(font)
         if self.hover is not None and x0 <= self.hover <= x1:
             painter.setPen(dark)
@@ -275,7 +306,9 @@ class SectionWindow(QDialog):
                 ("Save CSV", self.save_csv, ""),
                 ("Save image", self.save_image, "PNG of the plot shown"),
                 ("Save PDF", self.save_pdf,
-                 "A3 pages: long section and all cross sections"),
+                 "A3 pages at standard scales: plan over the map layers, "
+                 "long section and cross sections, with optional project "
+                 "information"),
                 ("Save DXF", self.save_dxf,
                  "Lines in metres, levels times the vertical scale")):
             row.addWidget(button(text, slot, tip=tip))
@@ -428,46 +461,28 @@ class SectionWindow(QDialog):
     def save_pdf(self):
         if self.long is None and self.cross is None:
             return
+        from .sections_pdf import SectionPdfDialog
+        dlg = SectionPdfDialog(self, self.long is not None,
+                               self.cross is not None)
+        if not dlg.exec():
+            return
+        opts = dlg.options()
         out = self.dock.ask_save("Save PDF", "sections.pdf", "PDF (*.pdf)")
         if not out:
             return
-        self.dock.run("Save PDF", lambda _: self._pdf(out))
+        self.dock.run("Save PDF", lambda _: self._pdf(out, opts))
 
-    def _pdf(self, out):
-        pdf = QPdfWriter(out)
-        pdf.setPageSize(QPageSize(QPageSize.PageSizeId.A3))
-        pdf.setPageOrientation(QPageLayout.Orientation.Landscape)
-        pdf.setResolution(150)
-        pdf.setTitle("Sections")
-        painter = QPainter(pdf)
-        page = QRectF(0, 0, pdf.width(), pdf.height())
-        # draw at screen-like size, then scale to the page
-        scale = page.width() / 1600
-        painter.scale(scale, scale)
-        area = QRectF(30, 30, 1540, page.height() / scale - 60)
-        first = True
-        if self.long is not None:
-            hover, self.long_plot.hover = self.long_plot.hover, None
-            self.long_plot.paint(painter, area)
-            self.long_plot.hover = hover
-            first = False
-        plot = Plot()
-        if self.cross is not None:
-            secs = self.cross["sections"]
-            for k in range(0, len(secs), 6):
-                if not first:
-                    pdf.newPage()
-                first = False
-                for j, sec in enumerate(secs[k:k + 6]):
-                    cell = QRectF(area.left() + (j % 3) * area.width() / 3,
-                                  area.top() + (j // 3) * area.height() / 2,
-                                  area.width() / 3 - 10,
-                                  area.height() / 2 - 10)
-                    plot.set_data(sec["series"], "CH " + profile.chainage_text(
-                        sec["ch"]), "Offset (m)", centre=True)
-                    plot.equal = self.equal.isChecked()
-                    plot.paint(painter, cell)
-        painter.end()
+    def _pdf(self, out, opts):
+        import os
+
+        from . import pdfinfo
+        from .sections_pdf import SectionsPdf
+        layers = self.dock.iface.mapCanvas().layers()
+        writer = SectionsPdf(self.long, self.cross, Plot, layers, opts,
+                             pdfinfo.load_info(),
+                             os.path.basename(self.dock.path or ""))
+        for text in writer.write(out):
+            self.dock.warn(text)
         self.dock.log("Saved " + out)
 
     def save_dxf(self):

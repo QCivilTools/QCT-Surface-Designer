@@ -168,8 +168,10 @@ negative, fill depths positive. Volumes are shown positive for both.</p>
 <ol>
 <li>Choose <b>Equal interval</b> (for example every 0.5 m) or <b>Number of
 ranges</b> (the same number in cut and in fill).</li>
-<li>Choose <b>Colours</b>. Cut takes the first half of the ramp, fill the
-second half. Red-blue gives red cut and blue fill.</li>
+<li>Choose <b>Colours</b>: a ramp and how to use it. <b>Whole ramp</b>
+spreads every range over all the colours, deepest cut first and highest
+fill last. <b>Cut in first half, fill in second half</b> keeps them apart:
+red-blue gives red cut and blue fill.</li>
 <li><b>Create ranges</b>. It uses the depths of the last calculation.</li>
 <li>To change a range, double click its <b>From</b> or <b>To</b>. Click a
 colour to change it. <b>Add</b> and <b>Remove</b> change the rows.</li>
@@ -182,9 +184,17 @@ outside every range are clear on the map and shown under the table.</p>
 
 <h3>Printing</h3>
 <p><b>Print to PDF</b> makes an A3 page: the map with the depth map and the
-boundary, the volume table, the depth range table, the legend, a scale bar
-and a north arrow. The map shows the layers that are on in QGIS, zoomed to
-the boundary (or the depth map).</p>
+boundary, the volume table (with deepest cut and highest fill), the depth
+range table, the legend, a scale bar and a north arrow. The map shows the
+layers that are on in QGIS, centred on the boundary (or the depth map).</p>
+<p><b>Map scale</b>: Auto picks the largest standard scale (1:100, 1:200,
+1:250, 1:500 ...) at which the area fits; or choose one. The scale is
+printed above the scale bar.</p>
+<p><b>Project info...</b>: project, client, job number, site, drawn and
+checked by, revision and notes. Tick <b>Show project information on
+PDFs</b> to print them in a title block along the bottom, with the drawing
+title, scale, date and sheet. They are kept in the QGIS project and used
+by the sections PDF too.</p>
 <p><b>Open in layout</b> opens the same page in the QGIS layout designer,
 to move items, add a title block or print. The layout is kept in the
 project's layouts and replaced the next time you print the same
@@ -254,9 +264,24 @@ interval you set.</li>
 <li>Mouse wheel zooms (Ctrl + wheel: along the chainage only), drag pans,
 double click fits.</li>
 <li><b>Save CSV</b>, <b>Save image</b> (PNG of the plot shown), <b>Save
-PDF</b> (A3: the long section, then six cross sections a page) and <b>Save
+PDF</b> and <b>Save
 DXF</b> (lines in metres, levels times the vertical scale; cross sections
 in columns).</li>
+</ul>
+<h3>Sections PDF</h3>
+<p><b>Save PDF</b> asks what to print, then makes A3 pages:</p>
+<ul>
+<li><b>Plan</b>: the alignment and the cross section lines, labelled with
+chainages, over the layers that are on in QGIS (aerials and others), with
+a north arrow and scale bar.</li>
+<li><b>Long section</b> below the plan, then <b>cross sections</b>, six a
+page, all at one scale.</li>
+<li>Each has a <b>horizontal scale</b> (Auto picks the largest standard
+scale that fits) and a <b>vertical exaggeration</b>: vertical scale =
+horizontal scale / exaggeration. The scales are printed on each page.
+A scale that is too large for the page is reported in the Log.</li>
+<li><b>Project information</b> prints the title block (see Earthworks,
+Project info).</li>
 </ul>
 
 <h3>Method</h3>

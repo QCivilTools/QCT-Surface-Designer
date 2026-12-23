@@ -265,6 +265,7 @@ class AnalysisTab(QWidget):
             samplers, pts = self._prepare(0.0, progress)
             res = profile.long_section(samplers, pts, self.step.value(),
                                        self.start.value(), progress)
+            res["crs"] = self.used[1]
             self.cross_lines = []
             self._show_map()
             self._window().show_long(res, self.interval.value())
@@ -283,6 +284,7 @@ class AnalysisTab(QWidget):
                 samplers, pts, self.every.value(), self.left.value(),
                 self.right.value(), self.step.value(), self.start.value(),
                 progress)
+            res["pts"], res["crs"] = pts, self.used[1]
             self.cross_lines = [s["line"] for s in res["sections"]]
             self._show_map()
             self._window().show_cross(res)
